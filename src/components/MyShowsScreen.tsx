@@ -118,14 +118,22 @@ export function MyShowsScreen({
 
   return (
     <section className="screen">
-      <div className="top-header">
-        <div>
-          <h1 className="brand-title">
-            Serie<span className="brand-dot">Track</span>
-          </h1>
-          <p className="subtitle">Tu seguimiento rápido de series por capítulos</p>
+      <div className="brand-banner">
+        <div className="brand-banner-glow" />
+        <div className="brand-banner-top">
+          <img
+            src="/opossum-logo.png"
+            alt="SerieTrack logo"
+            className="brand-logo"
+          />
+          <div className="brand-banner-text">
+            <h1 className="brand-title">
+              Serie<span className="brand-dot">Track</span>
+            </h1>
+            <p className="subtitle">Tu seguimiento rápido de series por capítulos</p>
+          </div>
         </div>
-        <div className="actions-row" style={{ gap: 8 }}>
+        <div className="brand-banner-actions">
           <button
             type="button"
             className="btn-secondary"
