@@ -281,6 +281,54 @@ input {
   gap: 8px;
 }
 
+.home-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-select-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 38px 10px 14px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+.filter-select:focus {
+  border-color: var(--blue-bright);
+  box-shadow: 0 0 0 3px var(--blue-glow);
+}
+
+.filter-select option {
+  background: #0a1224;
+  color: #f1f5f9;
+}
+
+.filter-select-icon {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--blue-sky);
+  pointer-events: none;
+}
+
 .tabs-scroll {
   flex: 1;
   min-width: 0;

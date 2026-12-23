@@ -487,14 +487,7 @@ export function App() {
           onGoToSettings={() => setActiveTab('settings')}
         />
       ) : activeTab === 'progress' ? (
-        <ProgressScreen
-          shows={shows}
-          hasTmdbKey={tmdbKey.trim().length > 0}
-          onExport={handleExport}
-          onImport={handleImport}
-          onOpenImportList={() => setShowImportWizard(true)}
-          onClearAll={handleClearAll}
-        />
+        <ProgressScreen shows={shows} />
       ) : activeTab === 'settings' ? (
         <SettingsScreen
           shows={shows}
@@ -511,6 +504,10 @@ export function App() {
           onApplyCloudRestore={handleApplyCloudRestore}
           onMarkSyncedNow={handleMarkSyncedNow}
           onReplaceShow={handleReplaceShow}
+          onExportBackup={handleExport}
+          onImportBackup={handleImport}
+          onOpenImportList={() => setShowImportWizard(true)}
+          onClearAll={handleClearAll}
         />
       ) : (
         <MyShowsScreen
@@ -521,7 +518,6 @@ export function App() {
           onQuickWatchNext={handleQuickWatchNext}
           onToggleFavorite={handleToggleFavorite}
           onGoToSearch={() => setActiveTab('search')}
-          onOpenImportList={() => setShowImportWizard(true)}
         />
       )}
 

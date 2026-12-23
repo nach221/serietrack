@@ -5,13 +5,16 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  Download,
   ExternalLink,
+  FileText,
   KeyRound,
   Loader2,
   Lock,
   LogOut,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { migrateTvMazeShowToTmdb, validateTmdbKey } from '../api/tmdb';
@@ -43,6 +46,10 @@ interface SettingsScreenProps {
   }>;
   onMarkSyncedNow: () => Promise<void>;
   onReplaceShow: (oldShowId: number, newShow: TrackedShow) => Promise<void>;
+  onExportBackup: (includeTmdbKey: boolean) => Promise<void>;
+  onImportBackup: (file: File) => Promise<void>;
+  onOpenImportList: () => void;
+  onClearAll: () => Promise<void>;
 }
 
 interface MigrationProgress {
@@ -68,7 +75,13 @@ export function SettingsScreen({
   onApplyCloudRestore,
   onMarkSyncedNow,
   onReplaceShow,
+  onExportBackup,
+  onImportBackup,
+  onOpenImportList,
+  onClearAll,
 }: SettingsScreenProps) {
+  const backupFileRef = useRef<HTMLInputElement>(null);
+  const [includeTmdbKey, setIncludeTmdbKey] = useState(false);
   const [inputKey, setInputKey] = useState(tmdbKey);
   const [testing, setTesting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -565,6 +578,94 @@ export function SettingsScreen({
           )}
         </div>
       )}
+
+      {/* Import TXT list wizard */}
+      <div className="panel-card">
+        <div className="settings-header-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <FileText size={19} color="#38bdf8" />
+            <h2 className="panel-title">Importar listado (.txt)</h2>
+          </div>
+        </div>
+        <p className="panel-desc">
+          Sirve para cargar varias series de golpe desde un archivo de texto (una serie por línea) o pegando los títulos. El asistente las busca una a una para que confirmes cuál es la correcta y elijas si la has visto entera, sin empezar, o enviarla a <strong>Interés</strong> o <strong>Abandonadas</strong>.
+        </p>
+        <div className="actions-row">
+          <button type="button" className="btn-secondary" onClick={onOpenImportList}>
+            <FileText size={16} /> Abrir asistente .txt
+          </button>
+        </div>
+      </div>
+
+      {/* Local database (moved from Progress) */}
+      <div className="panel-card">
+        <h2 className="panel-title">Base de datos local (IndexedDB)</h2>
+        <p className="panel-desc">
+          Tus series, temporadas, capítulos vistos y categorías se guardan en este dispositivo sin necesidad de cuenta. Exporta un archivo JSON si quieres una copia manual o pasar tus datos a otro equipo.
+        </p>
+
+        {isConnected && (
+          <label className="settings-checkbox">
+            <input
+              type="checkbox"
+              checked={includeTmdbKey}
+              onChange={(e) => setIncludeTmdbKey(e.target.checked)}
+            />
+            <span>Incluir mi clave de TMDB en la copia JSON</span>
+          </label>
+        )}
+
+        <div className="actions-row">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void onExportBackup(includeTmdbKey)}
+          >
+            <Download size={16} /> Exportar copia
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => backupFileRef.current?.click()}
+          >
+            <Upload size={16} /> Importar copia
+          </button>
+
+          <input
+            ref={backupFileRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void onImportBackup(file);
+              e.target.value = '';
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Maintenance zone (moved from Progress) */}
+      <div className="panel-card">
+        <h2 className="panel-title">Zona de mantenimiento</h2>
+        <p className="panel-desc">
+          Borra todas las series, capítulos marcados, búsquedas recientes y configuración local de este dispositivo.
+        </p>
+        <div className="actions-row">
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={() => {
+              if (window.confirm('¿Seguro que quieres borrar todas tus series y capítulos guardados?')) {
+                void onClearAll();
+              }
+            }}
+          >
+            <Trash2 size={16} /> Borrar todos los datos
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

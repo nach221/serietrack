@@ -1,51 +1,60 @@
-import { useMemo, useRef, useState } from 'react';
-import { Download, FileText, Trash2, Upload } from 'lucide-react';
+import { useMemo } from 'react';
 import type { TrackedShow } from '../types';
-import { getLocalTodayKey, isEpisodeAired } from '../utils/episodes';
+import { getLocalTodayKey, isEpisodeAired, isEpisodeTba } from '../utils/episodes';
 
 interface ProgressScreenProps {
   shows: TrackedShow[];
-  hasTmdbKey: boolean;
-  onExport: (includeTmdbKey: boolean) => Promise<void>;
-  onImport: (file: File) => Promise<void>;
-  onOpenImportList: () => void;
-  onClearAll: () => Promise<void>;
 }
 
-export function ProgressScreen({
-  shows,
-  hasTmdbKey,
-  onExport,
-  onImport,
-  onOpenImportList,
-  onClearAll,
-}: ProgressScreenProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [includeTmdbKey, setIncludeTmdbKey] = useState(false);
-
+export function ProgressScreen({ shows }: ProgressScreenProps) {
   const stats = useMemo(() => {
     const todayKey = getLocalTodayKey();
     let watchedEpisodes = 0;
     let totalMinutes = 0;
     let completedShows = 0;
+    let pendingShows = 0;
+    let tbaShows = 0;
+    let favoritesCount = 0;
+    let droppedCount = 0;
+    let watchlistCount = 0;
 
     for (const show of shows) {
+      const status = show.listStatus ?? 'active';
+      if (show.isFavorite) favoritesCount += 1;
+      if (status === 'dropped') droppedCount += 1;
+      if (status === 'watchlist') watchlistCount += 1;
+
       const watchedSet = new Set(show.watchedIds);
       const airedEpisodes = show.episodes.filter((ep) => isEpisodeAired(ep, todayKey));
+      const hasTba = show.episodes.some((ep) => isEpisodeTba(ep));
       const watchedInShow = show.episodes.filter((ep) => watchedSet.has(ep.id));
       const watchedAiredCount = airedEpisodes.filter((ep) => watchedSet.has(ep.id)).length;
       watchedEpisodes += watchedInShow.length;
+
       for (const ep of watchedInShow) {
         totalMinutes += ep.runtime ?? 42;
       }
-      if (airedEpisodes.length > 0 && watchedAiredCount === airedEpisodes.length) {
-        completedShows += 1;
+
+      if (status === 'active') {
+        if (airedEpisodes.length > 0 && watchedAiredCount === airedEpisodes.length) {
+          completedShows += 1;
+        } else if (airedEpisodes.length > 0 && watchedAiredCount < airedEpisodes.length) {
+          pendingShows += 1;
+        }
+        if (hasTba || airedEpisodes.length === 0) {
+          tbaShows += 1;
+        }
       }
     }
 
     return {
-      totalShows: shows.length,
+      totalShows: shows.filter((s) => s.listStatus !== 'watchlist').length,
       completedShows,
+      pendingShows,
+      tbaShows,
+      favoritesCount,
+      droppedCount,
+      watchlistCount,
       watchedEpisodes,
       totalHours: Math.round(totalMinutes / 60),
     };
@@ -58,7 +67,7 @@ export function ProgressScreen({
           <h1 className="brand-title">
             Tu progreso<span className="brand-dot">.</span>
           </h1>
-          <p className="subtitle">Resumen y copia de seguridad de tu base de datos local</p>
+          <p className="subtitle">Estadísticas de tu seguimiento de series</p>
         </div>
       </div>
 
@@ -78,74 +87,32 @@ export function ProgressScreen({
       </div>
 
       <div className="panel-card">
-        <h2 className="panel-title">Base de datos local (IndexedDB)</h2>
-        <p className="panel-desc">
-          Tus series, temporadas y capítulos vistos se guardan directamente en tu dispositivo (funciona en web y Android sin servidor ni cuenta). Exporta un JSON si quieres pasarlo de un móvil a otro.
-        </p>
-
-        {hasTmdbKey && (
-          <label className="settings-checkbox">
-            <input
-              type="checkbox"
-              checked={includeTmdbKey}
-              onChange={(e) => setIncludeTmdbKey(e.target.checked)}
-            />
-            <span>Incluir mi clave de TMDB en la copia JSON (útil para restaurar en otro móvil)</span>
-          </label>
-        )}
-
-        <div className="actions-row">
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => void onExport(includeTmdbKey)}
-          >
-            <Download size={16} /> Exportar copia
-          </button>
-
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={16} /> Importar copia
-          </button>
-
-          <button type="button" className="btn-secondary" onClick={onOpenImportList}>
-            <FileText size={16} /> Añadir lista .txt
-          </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void onImport(file);
-              e.target.value = '';
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="panel-card">
-        <h2 className="panel-title">Zona de mantenimiento</h2>
-        <p className="panel-desc">
-          Series completadas: <strong style={{ color: '#38bdf8' }}>{stats.completedShows}</strong>.
-        </p>
-        <div className="actions-row">
-          <button
-            type="button"
-            className="btn-danger"
-            onClick={() => {
-              if (window.confirm('¿Seguro que quieres borrar todas tus series y capítulos guardados?')) {
-                void onClearAll();
-              }
-            }}
-          >
-            <Trash2 size={16} /> Borrar todos los datos
-          </button>
+        <h2 className="panel-title">Resumen por categorías</h2>
+        <div className="stats-grid">
+          <div className="stat-card">
+            <span className="stat-value">{stats.completedShows}</span>
+            <span className="stat-label">Al día</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.pendingShows}</span>
+            <span className="stat-label">Pendientes</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.tbaShows}</span>
+            <span className="stat-label">Sin fecha</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.favoritesCount}</span>
+            <span className="stat-label">Favoritas</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.watchlistCount}</span>
+            <span className="stat-label">Interés</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.droppedCount}</span>
+            <span className="stat-label">Abandonadas</span>
+          </div>
         </div>
       </div>
     </section>

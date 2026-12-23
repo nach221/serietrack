@@ -47,7 +47,7 @@ export function SearchScreen({
   const [error, setError] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<number | null>(null);
 
-  const [discoverMode, setDiscoverMode] = useState<DiscoverMode>('trending');
+  const [discoverMode, setDiscoverMode] = useState<DiscoverMode | null>(null);
   const [trending, setTrending] = useState<ShowSummary[]>([]);
   const [recommended, setRecommended] = useState<ShowSummary[]>([]);
   const [discoverLoading, setDiscoverLoading] = useState(false);
@@ -92,28 +92,39 @@ export function SearchScreen({
   }, [query, tmdbKey, useTmdb]);
 
   useEffect(() => {
-    if (!useTmdb) {
-      setTrending([]);
-      setRecommended([]);
+    if (!useTmdb || !discoverMode) {
       return;
     }
+    if (discoverMode === 'trending' && trending.length > 0) return;
+    if (discoverMode === 'recommended' && recommended.length > 0) return;
+
     let cancelled = false;
     setDiscoverLoading(true);
 
-    Promise.all([
-      fetchTmdbTrending(tmdbKey).catch(() => []),
-      fetchTmdbRecommendationsForLibrary(shows, tmdbKey).catch(() => []),
-    ]).then(([trendList, recList]) => {
-      if (cancelled) return;
-      setTrending(trendList);
-      setRecommended(recList);
-      setDiscoverLoading(false);
-    });
+    const request =
+      discoverMode === 'trending'
+        ? fetchTmdbTrending(tmdbKey)
+        : fetchTmdbRecommendationsForLibrary(shows, tmdbKey);
+
+    request
+      .then((list) => {
+        if (cancelled) return;
+        if (discoverMode === 'trending') setTrending(list);
+        else setRecommended(list);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (discoverMode === 'trending') setTrending([]);
+        else setRecommended([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDiscoverLoading(false);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [useTmdb, tmdbKey, shows.length]);
+  }, [useTmdb, tmdbKey, discoverMode, shows.length, trending.length, recommended.length]);
 
   async function handleFollow(e: React.MouseEvent, show: ShowSummary) {
     e.stopPropagation();
@@ -264,7 +275,9 @@ export function SearchScreen({
             <button
               type="button"
               className={`chip ${discoverMode === 'trending' ? 'active' : ''}`}
-              onClick={() => setDiscoverMode('trending')}
+              onClick={() =>
+                setDiscoverMode((prev) => (prev === 'trending' ? null : 'trending'))
+              }
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
               <Flame size={14} /> Tendencias
@@ -272,14 +285,27 @@ export function SearchScreen({
             <button
               type="button"
               className={`chip ${discoverMode === 'recommended' ? 'active' : ''}`}
-              onClick={() => setDiscoverMode('recommended')}
+              onClick={() =>
+                setDiscoverMode((prev) => (prev === 'recommended' ? null : 'recommended'))
+              }
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
               <Sparkles size={14} /> Para ti
             </button>
           </div>
 
-          {discoverLoading ? (
+          {!discoverMode ? (
+            <div className="empty-state">
+              <div className="empty-icon">
+                <Search size={24} />
+              </div>
+              <div className="empty-title">Busca nuevas series</div>
+              <p className="empty-desc">
+                Escribe un título arriba o pulsa <strong>Tendencias</strong> /{' '}
+                <strong>Para ti</strong> cuando quieras descubrir recomendaciones.
+              </p>
+            </div>
+          ) : discoverLoading ? (
             <div className="cards-list">
               <div className="skeleton-card" />
               <div className="skeleton-card" />
