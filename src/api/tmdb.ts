@@ -1,4 +1,5 @@
 import type { Episode, ShowSummary, TrackedShow } from '../types';
+import { fetchTvMazeExternalIds } from './tvmaze';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
@@ -232,4 +233,104 @@ export async function fetchTmdbRecommendationsForLibrary(
   }
 
   return combined.slice(0, 14);
+}
+
+async function findTmdbByExternalId(
+  externalId: string | number,
+  source: 'imdb_id' | 'tvdb_id',
+  key: string
+): Promise<ShowSummary | null> {
+  try {
+    const data = await tmdbFetch<{ tv_results?: TmdbShowItem[] }>(
+      `/find/${encodeURIComponent(String(externalId))}`,
+      key,
+      { external_source: source }
+    );
+    const first = data.tv_results?.[0];
+    return first ? mapTmdbShow(first) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface MigrationResult {
+  oldId: number;
+  newShow: TrackedShow;
+  matchedBy: 'imdb' | 'tvdb' | 'search';
+  watchedPreserved: number;
+  watchedOriginal: number;
+}
+
+export async function migrateTvMazeShowToTmdb(
+  oldShow: TrackedShow,
+  key: string
+): Promise<MigrationResult | null> {
+  let match: ShowSummary | null = null;
+  let matchedBy: 'imdb' | 'tvdb' | 'search' = 'search';
+
+  // 1. Try external IDs from TVMaze (highest accuracy)
+  const externals = await fetchTvMazeExternalIds(oldShow.id);
+  if (externals.imdb) {
+    match = await findTmdbByExternalId(externals.imdb, 'imdb_id', key);
+    if (match) matchedBy = 'imdb';
+  }
+  if (!match && externals.thetvdb) {
+    match = await findTmdbByExternalId(externals.thetvdb, 'tvdb_id', key);
+    if (match) matchedBy = 'tvdb';
+  }
+
+  // 2. Fallback: search by title + premiere year
+  if (!match) {
+    const candidates = await searchTmdbShows(oldShow.name, key);
+    if (candidates.length === 0) return null;
+
+    const oldYear = oldShow.premiered?.slice(0, 4) ?? null;
+    const oldNameLower = oldShow.name.trim().toLowerCase();
+
+    match =
+      candidates.find(
+        (c) =>
+          oldYear &&
+          c.premiered?.slice(0, 4) === oldYear &&
+          c.name.trim().toLowerCase() === oldNameLower
+      ) ??
+      candidates.find((c) => oldYear && c.premiered?.slice(0, 4) === oldYear) ??
+      candidates.find((c) => c.name.trim().toLowerCase() === oldNameLower) ??
+      candidates[0];
+    matchedBy = 'search';
+  }
+
+  if (!match?.tmdbId) return null;
+
+  const tmdbShow = await fetchTmdbShowWithEpisodes(match.tmdbId, key);
+
+  // Map watched episodes by (season, number)
+  const oldWatchedSet = new Set(oldShow.watchedIds);
+  const watchedKeys = new Set<string>();
+  for (const ep of oldShow.episodes) {
+    if (oldWatchedSet.has(ep.id)) {
+      watchedKeys.add(`${ep.season}:${ep.number}`);
+    }
+  }
+
+  const newWatchedIds = tmdbShow.episodes
+    .filter((ep) => watchedKeys.has(`${ep.season}:${ep.number}`))
+    .map((ep) => ep.id);
+
+  const merged: TrackedShow = {
+    ...tmdbShow,
+    watchedIds: newWatchedIds,
+    isFavorite: Boolean(oldShow.isFavorite),
+    listStatus: oldShow.listStatus ?? 'active',
+    addedAt: oldShow.addedAt,
+    updatedAt: oldShow.updatedAt,
+  };
+
+  return {
+    oldId: oldShow.id,
+    newShow: merged,
+    matchedBy,
+    watchedPreserved: newWatchedIds.length,
+    watchedOriginal: oldShow.watchedIds.length,
+  };
 }

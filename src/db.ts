@@ -97,6 +97,21 @@ export async function deleteShow(showId: number): Promise<void> {
   await reqToPromise(tx.objectStore(STORE_SHOWS).delete(showId));
 }
 
+export async function replaceShow(oldShowId: number, newShow: TrackedShow): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_SHOWS, 'readwrite');
+  const store = tx.objectStore(STORE_SHOWS);
+  store.put(newShow);
+  if (oldShowId !== newShow.id) {
+    store.delete(oldShowId);
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Error al reemplazar la serie'));
+    tx.onabort = () => reject(tx.error ?? new Error('Operación cancelada'));
+  });
+}
+
 export async function clearAllData(): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([STORE_SHOWS, STORE_META], 'readwrite');

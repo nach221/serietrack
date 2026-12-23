@@ -19,6 +19,7 @@ import {
   getSetupDismissed,
   getTmdbApiKey,
   importBackup,
+  replaceShow,
   saveRecentSearches,
   saveSetupDismissed,
   saveShow,
@@ -259,6 +260,14 @@ export function App() {
     showToast(`Actualizadas ${updatedCount} de ${shows.length} series`);
   }, [shows, fetchFullShow, showToast]);
 
+  const handleReplaceShow = useCallback(async (oldShowId: number, newShow: TrackedShow) => {
+    await replaceShow(oldShowId, newShow);
+    setShows((prev) => {
+      const others = prev.filter((s) => s.id !== oldShowId && s.id !== newShow.id);
+      return [newShow, ...others];
+    });
+  }, []);
+
   const handleDeleteShow = useCallback(
     (showId: number) => {
       void deleteShow(showId).then(() => {
@@ -415,7 +424,12 @@ export function App() {
           onClearAll={handleClearAll}
         />
       ) : activeTab === 'settings' ? (
-        <SettingsScreen tmdbKey={tmdbKey} onSaveTmdbKey={handleSaveTmdbKey} />
+        <SettingsScreen
+          shows={shows}
+          tmdbKey={tmdbKey}
+          onSaveTmdbKey={handleSaveTmdbKey}
+          onReplaceShow={handleReplaceShow}
+        />
       ) : (
         <MyShowsScreen
           shows={shows}

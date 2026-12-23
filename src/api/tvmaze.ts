@@ -18,9 +18,32 @@ interface TvMazeShow {
   summary?: string | null;
   network?: { name?: string | null } | null;
   webChannel?: { name?: string | null } | null;
+  externals?: {
+    imdb?: string | null;
+    thetvdb?: number | null;
+  };
   _embedded?: {
     episodes?: TvMazeEpisode[];
   };
+}
+
+export interface TvMazeExternalIds {
+  imdb: string | null;
+  thetvdb: number | null;
+}
+
+export async function fetchTvMazeExternalIds(showId: number): Promise<TvMazeExternalIds> {
+  try {
+    const res = await fetch(`${BASE_URL}/shows/${showId}`);
+    if (!res.ok) return { imdb: null, thetvdb: null };
+    const raw = (await res.json()) as TvMazeShow;
+    return {
+      imdb: raw.externals?.imdb ?? null,
+      thetvdb: typeof raw.externals?.thetvdb === 'number' ? raw.externals.thetvdb : null,
+    };
+  } catch {
+    return { imdb: null, thetvdb: null };
+  }
 }
 
 interface TvMazeEpisode {
