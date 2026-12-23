@@ -1,0 +1,14 @@
+node_modules/
+dist/
+tsconfig.tsbuildinfo
+*.log
+.DS_Store
+Thumbs.db
+
+# Android / Gradle build outputs
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+*.iml
+.idea/
