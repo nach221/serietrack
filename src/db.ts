@@ -1,18 +1,43 @@
 import type { AppBackup, ShowListStatus, TrackedShow } from './types';
 
 function normalizeListStatus(value: unknown): ShowListStatus {
-  if (value === 'dropped' || value === 'watchlist' || value === 'active') {
-    return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (
+      normalized === 'dropped' ||
+      normalized === 'abandonada' ||
+      normalized === 'abandonadas' ||
+      normalized === 'abandoned'
+    ) {
+      return 'dropped';
+    }
+    if (
+      normalized === 'watchlist' ||
+      normalized === 'interes' ||
+      normalized === 'interés' ||
+      normalized === 'en espera' ||
+      normalized === 'waiting'
+    ) {
+      return 'watchlist';
+    }
+    if (normalized === 'active' || normalized === 'siguiendo') {
+      return 'active';
+    }
   }
   return 'active';
 }
 
 function normalizeShowForBackup(show: TrackedShow): TrackedShow {
+  const raw = show as TrackedShow & {
+    favorite?: boolean;
+    statusList?: unknown;
+    category?: unknown;
+  };
   return {
     ...show,
     watchedIds: Array.isArray(show.watchedIds) ? show.watchedIds : [],
-    isFavorite: Boolean(show.isFavorite),
-    listStatus: normalizeListStatus(show.listStatus),
+    isFavorite: Boolean(show.isFavorite ?? raw.favorite),
+    listStatus: normalizeListStatus(show.listStatus ?? raw.statusList ?? raw.category),
   };
 }
 
@@ -104,7 +129,14 @@ export async function exportBackup(): Promise<AppBackup> {
   };
 }
 
-export async function importBackup(backup: AppBackup): Promise<number> {
+export interface ImportResult {
+  total: number;
+  favorites: number;
+  dropped: number;
+  watchlist: number;
+}
+
+export async function importBackup(backup: AppBackup): Promise<ImportResult> {
   if (!backup || !Array.isArray(backup.shows)) {
     throw new Error('Archivo de copia de seguridad no válido');
   }
@@ -112,22 +144,31 @@ export async function importBackup(backup: AppBackup): Promise<number> {
   const tx = db.transaction([STORE_SHOWS, STORE_META], 'readwrite');
   const store = tx.objectStore(STORE_SHOWS);
 
-  let imported = 0;
-  for (const show of backup.shows) {
-    if (show && typeof show.id === 'number' && Array.isArray(show.episodes)) {
-      await reqToPromise(store.put(normalizeShowForBackup(show)));
-      imported += 1;
+  const result: ImportResult = { total: 0, favorites: 0, dropped: 0, watchlist: 0 };
+
+  for (const rawShow of backup.shows) {
+    if (rawShow && typeof rawShow.id === 'number' && Array.isArray(rawShow.episodes)) {
+      const normalized = normalizeShowForBackup(rawShow);
+      store.put(normalized);
+      result.total += 1;
+      if (normalized.isFavorite) result.favorites += 1;
+      if (normalized.listStatus === 'dropped') result.dropped += 1;
+      if (normalized.listStatus === 'watchlist') result.watchlist += 1;
     }
   }
 
   if (Array.isArray(backup.recentSearches)) {
-    await reqToPromise(
-      tx.objectStore(STORE_META).put({
-        key: 'recent_searches',
-        value: backup.recentSearches.slice(0, 8),
-      })
-    );
+    tx.objectStore(STORE_META).put({
+      key: 'recent_searches',
+      value: backup.recentSearches.slice(0, 8),
+    });
   }
 
-  return imported;
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Error al importar la copia de seguridad'));
+    tx.onabort = () => reject(tx.error ?? new Error('Importación cancelada'));
+  });
+
+  return result;
 }

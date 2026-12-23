@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { fetchShowWithEpisodes, searchShows } from '../api/tvmaze';
-import type { ShowSummary, TrackedShow } from '../types';
+import type { ShowListStatus, ShowSummary, TrackedShow } from '../types';
 import { getLocalTodayKey, isEpisodeAired } from '../utils/episodes';
 
 interface ImportListWizardProps {
@@ -115,7 +115,7 @@ export function ImportListWizard({
     }
   }
 
-  async function handleConfirmShow(watchedAll: boolean) {
+  async function handleConfirmShow(watchedAll: boolean, listStatus: ShowListStatus = 'active') {
     if (!selectedShow) return;
     setSaving(true);
     try {
@@ -127,6 +127,8 @@ export function ImportListWizard({
       await onSaveImportedShow({
         ...fetched,
         watchedIds,
+        listStatus,
+        isFavorite: false,
         updatedAt: Date.now(),
       });
       setAddedCount((c) => c + 1);
@@ -371,7 +373,7 @@ export function ImportListWizard({
                 type="button"
                 className="btn-primary"
                 disabled={saving}
-                onClick={() => void handleConfirmShow(true)}
+                onClick={() => void handleConfirmShow(true, 'active')}
               >
                 {saving ? <Loader2 size={16} className="spin" /> : <CheckCheck size={16} />}
                 Sí, marcar todas las temporadas y capítulos
@@ -380,10 +382,30 @@ export function ImportListWizard({
                 type="button"
                 className="btn-secondary"
                 disabled={saving}
-                onClick={() => void handleConfirmShow(false)}
+                onClick={() => void handleConfirmShow(false, 'active')}
               >
                 No, añadir sin nada visto
               </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ flex: 1 }}
+                  disabled={saving}
+                  onClick={() => void handleConfirmShow(false, 'watchlist')}
+                >
+                  A Interés
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  style={{ flex: 1 }}
+                  disabled={saving}
+                  onClick={() => void handleConfirmShow(false, 'dropped')}
+                >
+                  A Abandonadas
+                </button>
+              </div>
               <button
                 type="button"
                 className="modal-cancel"

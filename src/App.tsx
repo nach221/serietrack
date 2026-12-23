@@ -286,11 +286,13 @@ export function App() {
       try {
         const text = await file.text();
         const data = JSON.parse(text) as AppBackup;
-        const count = await importBackup(data);
+        const summary = await importBackup(data);
         const [savedShows, savedRecent] = await Promise.all([getAllShows(), getRecentSearches()]);
         setShows(savedShows);
         setRecentSearches(savedRecent);
-        showToast(`Importadas ${count} series`);
+        showToast(
+          `Importadas ${summary.total} (${summary.favorites} fav · ${summary.dropped} aban · ${summary.watchlist} interés)`
+        );
       } catch {
         showToast('No se pudo importar el archivo');
       }
