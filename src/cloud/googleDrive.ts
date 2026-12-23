@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import type { AppBackup } from '../types';
 import { decryptPayload, encryptPayload } from './crypto';
 
@@ -89,10 +91,71 @@ function loadGoogleIdentityScript(): Promise<void> {
   return gisLoadPromise;
 }
 
+let initializedClientId: string | null = null;
+
+async function signInWithGoogleNative(clientId: string): Promise<GoogleAuthSession> {
+  if (initializedClientId !== clientId) {
+    await SocialLogin.initialize({
+      google: {
+        webClientId: clientId,
+        mode: 'online',
+      },
+    });
+    initializedClientId = clientId;
+  }
+
+  const res = await SocialLogin.login({
+    provider: 'google',
+    options: {
+      scopes: ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/drive.appdata'],
+      style: 'standard',
+      forceRefreshToken: true,
+    },
+  });
+
+  if (res.result.responseType !== 'online') {
+    throw new Error('Respuesta inesperada de Google Sign-In.');
+  }
+
+  const accessToken = res.result.accessToken?.token;
+  if (!accessToken) {
+    throw new Error(
+      'Google no devolvió un token de acceso a Drive. Revisa que el Client ID de tipo Android (paquete com.serietrack.app + SHA-1) esté creado en Google Cloud Console.'
+    );
+  }
+
+  // Always resolve canonical `sub` from userinfo so AES-256-GCM key matches Web identically
+  const userRes = await fetch(GOOGLE_USERINFO_API, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (userRes.ok) {
+    const user = (await userRes.json()) as GoogleUserInfo;
+    if (user.sub) return { accessToken, user };
+  }
+
+  const profile = res.result.profile;
+  if (!profile.id || !profile.email) {
+    throw new Error('No se pudo obtener el perfil de Google.');
+  }
+  return {
+    accessToken,
+    user: {
+      sub: profile.id,
+      email: profile.email,
+      name: profile.name ?? undefined,
+      picture: profile.imageUrl ?? undefined,
+    },
+  };
+}
+
 export async function signInWithGoogle(clientId: string): Promise<GoogleAuthSession> {
   const trimmedId = clientId.trim();
   if (!trimmedId) {
     throw new Error('Configura tu Google OAuth Client ID antes de iniciar sesión.');
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    return signInWithGoogleNative(trimmedId);
   }
 
   await loadGoogleIdentityScript();
