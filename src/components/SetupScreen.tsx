@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
+import { Cloud, ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
 import { validateTmdbKey } from '../api/tmdb';
 
 interface SetupScreenProps {
   onSaveKey: (key: string) => Promise<void>;
+  onOpenGoogleRestore: () => Promise<void>;
   onSkip: () => Promise<void>;
 }
 
-export function SetupScreen({ onSaveKey, onSkip }: SetupScreenProps) {
+export function SetupScreen({ onSaveKey, onOpenGoogleRestore, onSkip }: SetupScreenProps) {
   const [key, setKey] = useState('');
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +72,15 @@ export function SetupScreen({ onSaveKey, onSkip }: SetupScreenProps) {
         >
           {testing ? <Loader2 size={16} className="spin" /> : <ShieldCheck size={16} />}
           {testing ? 'Verificando...' : 'Verificar y empezar'}
+        </button>
+
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{ width: '100%' }}
+          onClick={() => void onOpenGoogleRestore()}
+        >
+          <Cloud size={16} /> Restaurar desde Google Drive
         </button>
 
         <button type="button" className="modal-cancel" onClick={() => void onSkip()}>

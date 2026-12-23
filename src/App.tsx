@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchTmdbShowWithEpisodes } from './api/tmdb';
 import { fetchShowWithEpisodes } from './api/tvmaze';
+import type { GoogleAuthSession } from './cloud/googleDrive';
 import { BottomNav } from './components/BottomNav';
 import { ImportListWizard } from './components/ImportListWizard';
 import { MyShowsScreen, type ShowsFilterMode } from './components/MyShowsScreen';
@@ -15,14 +16,20 @@ import {
   deleteShow,
   exportBackup,
   getAllShows,
+  getGoogleClientId,
+  getLastSyncAt,
   getRecentSearches,
   getSetupDismissed,
+  getSyncPassphrase,
   getTmdbApiKey,
   importBackup,
   replaceShow,
+  saveGoogleClientId,
+  saveLastSyncAt,
   saveRecentSearches,
   saveSetupDismissed,
   saveShow,
+  saveSyncPassphrase,
   saveTmdbApiKey,
 } from './db';
 import type { AppBackup, AppTab, ShowListStatus, ShowSummary, TrackedShow } from './types';
@@ -33,6 +40,10 @@ export function App() {
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [tmdbKey, setTmdbKey] = useState('');
   const [setupDismissed, setSetupDismissed] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [syncPassphrase, setSyncPassphrase] = useState('');
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [googleSession, setGoogleSession] = useState<GoogleAuthSession | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('shows');
   const [showsFilter, setShowsFilter] = useState<ShowsFilterMode>('all');
@@ -48,12 +59,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    Promise.all([getAllShows(), getRecentSearches(), getTmdbApiKey(), getSetupDismissed()])
-      .then(([savedShows, savedRecent, savedKey, dismissed]) => {
+    Promise.all([
+      getAllShows(),
+      getRecentSearches(),
+      getTmdbApiKey(),
+      getSetupDismissed(),
+      getGoogleClientId(),
+      getSyncPassphrase(),
+      getLastSyncAt(),
+    ])
+      .then(([savedShows, savedRecent, savedKey, dismissed, clientId, pass, lastSync]) => {
         setShows(savedShows);
         setRecentSearches(savedRecent);
         setTmdbKey(savedKey);
         setSetupDismissed(dismissed);
+        setGoogleClientId(clientId || (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) || '');
+        setSyncPassphrase(pass);
+        setLastSyncAt(lastSync);
       })
       .catch(() => showToast('Error leyendo la base de datos local'))
       .finally(() => setReady(true));
@@ -109,6 +131,49 @@ export function App() {
     await saveSetupDismissed(true);
     setSetupDismissed(true);
   }, []);
+
+  const handleOpenGoogleRestore = useCallback(async () => {
+    await saveSetupDismissed(true);
+    setSetupDismissed(true);
+    setActiveTab('settings');
+  }, []);
+
+  const handleSaveGoogleClientId = useCallback(async (clientId: string) => {
+    const trimmed = clientId.trim();
+    await saveGoogleClientId(trimmed);
+    setGoogleClientId(trimmed);
+  }, []);
+
+  const handleSaveSyncPassphrase = useCallback(async (pass: string) => {
+    await saveSyncPassphrase(pass);
+    setSyncPassphrase(pass);
+  }, []);
+
+  const handleMarkSyncedNow = useCallback(async () => {
+    const iso = new Date().toISOString();
+    await saveLastSyncAt(iso);
+    setLastSyncAt(iso);
+  }, []);
+
+  const handleApplyCloudRestore = useCallback(
+    async (restoredKey: string | null, backup: AppBackup | null) => {
+      if (restoredKey) {
+        await saveTmdbApiKey(restoredKey);
+        setTmdbKey(restoredKey);
+        await saveSetupDismissed(true);
+        setSetupDismissed(true);
+      }
+      if (backup) {
+        const summary = await importBackup(backup);
+        const [savedShows, savedRecent] = await Promise.all([getAllShows(), getRecentSearches()]);
+        setShows(savedShows);
+        setRecentSearches(savedRecent);
+        return summary;
+      }
+      return { total: 0, favorites: 0, dropped: 0, watchlist: 0 };
+    },
+    []
+  );
 
   const fetchFullShow = useCallback(
     async (target: { id: number; source?: 'tvmaze' | 'tmdb'; tmdbId?: number }) => {
@@ -380,7 +445,13 @@ export function App() {
   }
 
   if (!tmdbKey && !setupDismissed && shows.length === 0) {
-    return <SetupScreen onSaveKey={handleSaveTmdbKey} onSkip={handleSkipSetup} />;
+    return (
+      <SetupScreen
+        onSaveKey={handleSaveTmdbKey}
+        onOpenGoogleRestore={handleOpenGoogleRestore}
+        onSkip={handleSkipSetup}
+      />
+    );
   }
 
   return (
@@ -428,7 +499,17 @@ export function App() {
         <SettingsScreen
           shows={shows}
           tmdbKey={tmdbKey}
+          googleClientId={googleClientId}
+          syncPassphrase={syncPassphrase}
+          lastSyncAt={lastSyncAt}
+          googleSession={googleSession}
           onSaveTmdbKey={handleSaveTmdbKey}
+          onSaveGoogleClientId={handleSaveGoogleClientId}
+          onSaveSyncPassphrase={handleSaveSyncPassphrase}
+          onGoogleSessionChange={setGoogleSession}
+          onBuildBackup={() => exportBackup(false)}
+          onApplyCloudRestore={handleApplyCloudRestore}
+          onMarkSyncedNow={handleMarkSyncedNow}
           onReplaceShow={handleReplaceShow}
         />
       ) : (

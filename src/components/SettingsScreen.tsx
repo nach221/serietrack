@@ -3,20 +3,45 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   Cloud,
+  CloudDownload,
+  CloudUpload,
   ExternalLink,
   KeyRound,
   Loader2,
+  Lock,
+  LogOut,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import { migrateTvMazeShowToTmdb, validateTmdbKey } from '../api/tmdb';
-import type { TrackedShow } from '../types';
+import {
+  pullEncryptedSyncFromDrive,
+  pushEncryptedSyncToDrive,
+  signInWithGoogle,
+  type GoogleAuthSession,
+} from '../cloud/googleDrive';
+import type { AppBackup, TrackedShow } from '../types';
 
 interface SettingsScreenProps {
   shows: TrackedShow[];
   tmdbKey: string;
+  googleClientId: string;
+  syncPassphrase: string;
+  lastSyncAt: string | null;
+  googleSession: GoogleAuthSession | null;
   onSaveTmdbKey: (key: string) => Promise<void>;
+  onSaveGoogleClientId: (clientId: string) => Promise<void>;
+  onSaveSyncPassphrase: (pass: string) => Promise<void>;
+  onGoogleSessionChange: (session: GoogleAuthSession | null) => void;
+  onBuildBackup: () => Promise<AppBackup>;
+  onApplyCloudRestore: (tmdbKey: string | null, backup: AppBackup | null) => Promise<{
+    total: number;
+    favorites: number;
+    dropped: number;
+    watchlist: number;
+  }>;
+  onMarkSyncedNow: () => Promise<void>;
   onReplaceShow: (oldShowId: number, newShow: TrackedShow) => Promise<void>;
 }
 
@@ -31,12 +56,27 @@ interface MigrationProgress {
 export function SettingsScreen({
   shows,
   tmdbKey,
+  googleClientId,
+  syncPassphrase,
+  lastSyncAt,
+  googleSession,
   onSaveTmdbKey,
+  onSaveGoogleClientId,
+  onSaveSyncPassphrase,
+  onGoogleSessionChange,
+  onBuildBackup,
+  onApplyCloudRestore,
+  onMarkSyncedNow,
   onReplaceShow,
 }: SettingsScreenProps) {
   const [inputKey, setInputKey] = useState(tmdbKey);
   const [testing, setTesting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const [clientIdInput, setClientIdInput] = useState(googleClientId);
+  const [passInput, setPassInput] = useState(syncPassphrase);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudMsg, setCloudMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [migrating, setMigrating] = useState(false);
   const [progress, setProgress] = useState<MigrationProgress | null>(null);
@@ -75,6 +115,99 @@ export function SettingsScreen({
     await onSaveTmdbKey('');
     setInputKey('');
     setStatusMsg({ kind: 'ok', text: 'Clave eliminada. La búsqueda vuelve a usar TVMaze.' });
+  }
+
+  async function handleGoogleSignIn() {
+    const trimmedClient = clientIdInput.trim();
+    if (!trimmedClient) {
+      setCloudMsg({ kind: 'err', text: 'Pega primero tu Google OAuth Web Client ID.' });
+      return;
+    }
+
+    setCloudBusy(true);
+    setCloudMsg(null);
+    try {
+      await onSaveGoogleClientId(trimmedClient);
+      await onSaveSyncPassphrase(passInput);
+
+      const session = await signInWithGoogle(trimmedClient);
+      onGoogleSessionChange(session);
+
+      // Auto-check Drive appDataFolder on sign-in (clean Pixel restore flow)
+      const restored = await pullEncryptedSyncFromDrive(session, passInput);
+      if (restored.foundConfigFile || restored.foundBackupFile) {
+        const summary = await onApplyCloudRestore(restored.tmdbKey, restored.backup);
+        if (restored.tmdbKey) setInputKey(restored.tmdbKey);
+        await onMarkSyncedNow();
+        setCloudMsg({
+          kind: 'ok',
+          text: `Conectado como ${session.user.email}. Restauradas ${summary.total} series (${summary.favorites} fav · ${summary.dropped} aban · ${summary.watchlist} interés)${restored.tmdbKey ? ' y clave TMDB descifrada.' : '.'}`,
+        });
+      } else {
+        setCloudMsg({
+          kind: 'ok',
+          text: `Conectado como ${session.user.email}. No hay copia previa en Drive: pulsa "Subir copia" para crearla.`,
+        });
+      }
+    } catch (err) {
+      setCloudMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'No se pudo conectar con Google Drive.',
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleCloudPush() {
+    if (!googleSession) return;
+    setCloudBusy(true);
+    setCloudMsg(null);
+    try {
+      await onSaveSyncPassphrase(passInput);
+      const backup = await onBuildBackup();
+      await pushEncryptedSyncToDrive(googleSession, passInput, backup, tmdbKey);
+      await onMarkSyncedNow();
+      setCloudMsg({
+        kind: 'ok',
+        text: `Copia cifrada subida a tu Drive privado (${backup.shows.length} series${tmdbKey ? ' + clave TMDB cifrada' : ''}).`,
+      });
+    } catch (err) {
+      setCloudMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Error al subir la copia a Drive.',
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleCloudPull() {
+    if (!googleSession) return;
+    setCloudBusy(true);
+    setCloudMsg(null);
+    try {
+      await onSaveSyncPassphrase(passInput);
+      const restored = await pullEncryptedSyncFromDrive(googleSession, passInput);
+      if (!restored.foundConfigFile && !restored.foundBackupFile) {
+        setCloudMsg({ kind: 'err', text: 'No se encontró ninguna copia en tu Drive privado.' });
+        return;
+      }
+      const summary = await onApplyCloudRestore(restored.tmdbKey, restored.backup);
+      if (restored.tmdbKey) setInputKey(restored.tmdbKey);
+      await onMarkSyncedNow();
+      setCloudMsg({
+        kind: 'ok',
+        text: `Restauradas ${summary.total} series (${summary.favorites} fav · ${summary.dropped} aban · ${summary.watchlist} interés)${restored.tmdbKey ? ' y clave TMDB descifrada.' : '.'}`,
+      });
+    } catch {
+      setCloudMsg({
+        kind: 'err',
+        text: 'No se pudo descifrar la copia. Revisa la frase de cifrado.',
+      });
+    } finally {
+      setCloudBusy(false);
+    }
   }
 
   async function handleMigrate() {
@@ -124,7 +257,6 @@ export function SettingsScreen({
         failed.push(show.name);
       }
 
-      // Small pause to stay gentle with APIs
       await new Promise((r) => window.setTimeout(r, 120));
     }
 
@@ -148,10 +280,147 @@ export function SettingsScreen({
           <h1 className="brand-title">
             Ajustes<span className="brand-dot">.</span>
           </h1>
-          <p className="subtitle">Configuración de TMDB y migración de tu biblioteca</p>
+          <p className="subtitle">TMDB, respaldo cifrado en Google Drive y migración</p>
         </div>
       </div>
 
+      {/* Google Drive encrypted sync */}
+      <div className="panel-card">
+        <div className="settings-header-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <Cloud size={19} color="#38bdf8" />
+            <h2 className="panel-title">Google Drive cifrado</h2>
+          </div>
+          <span className={`badge-status ${googleSession ? 'connected' : 'watchlist'}`}>
+            {googleSession ? 'Conectado' : 'Sin sesión'}
+          </span>
+        </div>
+
+        <p className="panel-desc">
+          Guarda tus series y tu clave de TMDB en la carpeta privada oculta de tu Google Drive (
+          <code>appDataFolder</code>), cifradas con <strong>AES-256-GCM</strong> y nombres opacos (
+          <code>st_cfg_9f3a.dat</code> / <code>st_lib_7c2e.dat</code>). Al entrar en un dispositivo
+          limpio e iniciar sesión, se detecta, descifra y restaura todo automáticamente.
+        </p>
+
+        {!googleSession ? (
+          <>
+            <ol className="settings-steps">
+              <li>
+                En Google Cloud Console crea un <strong>OAuth Client ID (Web)</strong> y habilita{' '}
+                <em>Google Drive API</em>.
+              </li>
+              <li>
+                Añade tu dominio web (o <code>http://localhost:5173</code>) en{' '}
+                <em>Orígenes autorizados de JavaScript</em>.
+              </li>
+            </ol>
+
+            <input
+              type="text"
+              className="settings-input"
+              value={clientIdInput}
+              onChange={(e) => setClientIdInput(e.target.value)}
+              placeholder="123456-abc.apps.googleusercontent.com"
+              autoComplete="off"
+              aria-label="Google OAuth Client ID"
+            />
+          </>
+        ) : (
+          <p className="panel-desc" style={{ color: '#f1f5f9' }}>
+            Cuenta: <strong style={{ color: '#38bdf8' }}>{googleSession.user.email}</strong>
+            {lastSyncAt && (
+              <>
+                <br />
+                <span className="ep-meta">
+                  Última sincronización:{' '}
+                  {new Intl.DateTimeFormat('es-ES', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  }).format(new Date(lastSyncAt))}
+                </span>
+              </>
+            )}
+          </p>
+        )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label
+            className="ep-meta"
+            style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#94a3b8' }}
+          >
+            <Lock size={13} /> Frase de cifrado extra (opcional, recomendada)
+          </label>
+          <input
+            type="password"
+            className="settings-input"
+            value={passInput}
+            onChange={(e) => setPassInput(e.target.value)}
+            placeholder="Déjala vacía para descifrado automático con tu cuenta"
+            autoComplete="off"
+            aria-label="Frase de cifrado extra"
+          />
+        </div>
+
+        {cloudMsg && (
+          <p
+            style={{
+              fontSize: '0.84rem',
+              color: cloudMsg.kind === 'ok' ? '#22d3ee' : '#f87171',
+              lineHeight: 1.4,
+            }}
+          >
+            {cloudMsg.text}
+          </p>
+        )}
+
+        <div className="actions-row">
+          {!googleSession ? (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={cloudBusy}
+              onClick={() => void handleGoogleSignIn()}
+            >
+              {cloudBusy ? <Loader2 size={15} className="spin" /> : <Cloud size={15} />}
+              {cloudBusy ? 'Conectando...' : 'Iniciar sesión con Google'}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={cloudBusy}
+                onClick={() => void handleCloudPush()}
+              >
+                {cloudBusy ? <Loader2 size={15} className="spin" /> : <CloudUpload size={15} />}
+                Subir copia
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={cloudBusy}
+                onClick={() => void handleCloudPull()}
+              >
+                <CloudDownload size={15} /> Restaurar
+              </button>
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={cloudBusy}
+                onClick={() => {
+                  onGoogleSessionChange(null);
+                  setCloudMsg({ kind: 'ok', text: 'Sesión de Google cerrada.' });
+                }}
+              >
+                <LogOut size={15} /> Salir
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* TMDB */}
       <div className="panel-card">
         <div className="settings-header-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
@@ -166,19 +435,8 @@ export function SettingsScreen({
         <p className="panel-desc">
           Con tu clave gratuita de TMDB tendrás <strong>sinopsis en español</strong>,{' '}
           <strong>tendencias semanales</strong> y <strong>recomendaciones personalizadas</strong>{' '}
-          según tus favoritas. La clave se guarda únicamente en este dispositivo.
+          según tus favoritas.
         </p>
-
-        <ol className="settings-steps">
-          <li>Crea una cuenta gratuita en TMDB.</li>
-          <li>
-            Ve a <em>Configuración → API</em> y copia tu <strong>API Key (v3)</strong> o{' '}
-            <strong>Read Access Token (v4)</strong>.
-          </li>
-          <li>
-            Pégala aquí abajo y pulsa <strong>Probar y guardar</strong>.
-          </li>
-        </ol>
 
         <a
           href="https://www.themoviedb.org/settings/api"
@@ -239,6 +497,7 @@ export function SettingsScreen({
         </div>
       </div>
 
+      {/* Migration */}
       {isConnected && shows.length > 0 && (
         <div className="panel-card">
           <div className="settings-header-row">
@@ -306,20 +565,6 @@ export function SettingsScreen({
           )}
         </div>
       )}
-
-      <div className="panel-card" style={{ opacity: 0.85 }}>
-        <div className="settings-header-row">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Cloud size={19} color="#64748b" />
-            <h2 className="panel-title">Cuenta de Google</h2>
-          </div>
-          <span className="badge-status watchlist">Fase 3</span>
-        </div>
-        <p className="panel-desc">
-          Próximamente podrás iniciar sesión con Google para guardar y restaurar tu copia de series
-          (y tu clave de TMDB) automáticamente entre web y Android usando tu Google Drive privado.
-        </p>
-      </div>
     </section>
   );
 }

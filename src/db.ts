@@ -176,6 +176,42 @@ export async function saveSetupDismissed(dismissed: boolean): Promise<void> {
   await setMetaValue('tmdb_setup_dismissed', dismissed);
 }
 
+export async function getGoogleClientId(): Promise<string> {
+  const val = await getMetaValue<string>('google_client_id');
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+export async function saveGoogleClientId(clientId: string): Promise<void> {
+  const trimmed = clientId.trim();
+  if (!trimmed) {
+    await deleteMetaValue('google_client_id');
+    return;
+  }
+  await setMetaValue('google_client_id', trimmed);
+}
+
+export async function getSyncPassphrase(): Promise<string> {
+  const val = await getMetaValue<string>('sync_passphrase');
+  return typeof val === 'string' ? val : '';
+}
+
+export async function saveSyncPassphrase(passphrase: string): Promise<void> {
+  if (!passphrase) {
+    await deleteMetaValue('sync_passphrase');
+    return;
+  }
+  await setMetaValue('sync_passphrase', passphrase);
+}
+
+export async function getLastSyncAt(): Promise<string | null> {
+  const val = await getMetaValue<string>('last_sync_at');
+  return typeof val === 'string' ? val : null;
+}
+
+export async function saveLastSyncAt(iso: string): Promise<void> {
+  await setMetaValue('last_sync_at', iso);
+}
+
 export async function exportBackup(includeTmdbKey = false): Promise<AppBackup> {
   const [shows, recentSearches, tmdbApiKey] = await Promise.all([
     getAllShows(),
