@@ -1,23 +1,33 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Calendar, Check, FileText, Search, Star, Tv } from 'lucide-react';
 import type { ShowListStatus, TrackedShow } from '../types';
 import {
   formatEpisodeCode,
   getLocalTodayKey,
   isEpisodeAired,
+  isEpisodeTba,
   isEpisodeUnaired,
 } from '../utils/episodes';
 
+export type ShowsFilterMode =
+  | 'all'
+  | 'watching'
+  | 'completed'
+  | 'tba'
+  | 'dropped'
+  | 'watchlist'
+  | 'favorites';
+
 interface MyShowsScreenProps {
   shows: TrackedShow[];
+  activeFilter: ShowsFilterMode;
+  onFilterChange: (filter: ShowsFilterMode) => void;
   onOpenShow: (showId: number) => void;
   onQuickWatchNext: (showId: number, episodeId: number) => void;
   onToggleFavorite: (showId: number) => void;
   onGoToSearch: () => void;
   onOpenImportList: () => void;
 }
-
-type FilterMode = 'all' | 'watching' | 'completed' | 'dropped' | 'watchlist' | 'favorites';
 
 function formatShortDate(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -29,19 +39,23 @@ function formatShortDate(dateStr: string): string {
 
 export function MyShowsScreen({
   shows,
+  activeFilter,
+  onFilterChange,
   onOpenShow,
   onQuickWatchNext,
   onToggleFavorite,
   onGoToSearch,
   onOpenImportList,
 }: MyShowsScreenProps) {
-  const [filter, setFilter] = useState<FilterMode>('all');
+  const filter = activeFilter;
+  const setFilter = onFilterChange;
 
   const enriched = useMemo(() => {
     const todayKey = getLocalTodayKey();
     const list = shows.map((show) => {
       const watchedSet = new Set(show.watchedIds);
       const airedEpisodes = show.episodes.filter((ep) => isEpisodeAired(ep, todayKey));
+      const tbaCount = show.episodes.filter((ep) => isEpisodeTba(ep)).length;
       const total = airedEpisodes.length;
       const watched = airedEpisodes.filter((ep) => watchedSet.has(ep.id)).length;
       const nextEpisode = airedEpisodes.find((ep) => !watchedSet.has(ep.id)) ?? null;
@@ -61,6 +75,7 @@ export function MyShowsScreen({
         show,
         total,
         watched,
+        tbaCount,
         nextEpisode,
         nextUpcoming,
         isComplete,
@@ -75,7 +90,7 @@ export function MyShowsScreen({
     return list.sort((a, b) => {
       const rank = (item: typeof a) => {
         if (item.listStatus === 'dropped') return 2;
-        if (!item.isComplete) return 1;
+        if (item.total > 0 && !item.isComplete) return 1;
         return 0;
       };
       const rankDiff = rank(a) - rank(b);
@@ -91,8 +106,9 @@ export function MyShowsScreen({
   const counts = useMemo(() => {
     return {
       all: enriched.filter((e) => e.listStatus !== 'watchlist').length,
-      watching: enriched.filter((e) => e.listStatus === 'active' && !e.isComplete).length,
+      watching: enriched.filter((e) => e.listStatus === 'active' && e.total > 0 && !e.isComplete).length,
       completed: enriched.filter((e) => e.listStatus === 'active' && e.isComplete).length,
+      tba: enriched.filter((e) => e.listStatus === 'active' && (e.tbaCount > 0 || e.total === 0)).length,
       dropped: enriched.filter((e) => e.listStatus === 'dropped').length,
       watchlist: enriched.filter((e) => e.listStatus === 'watchlist').length,
       favorites: enriched.filter((e) => e.isFavorite).length,
@@ -102,9 +118,11 @@ export function MyShowsScreen({
   const visible = useMemo(() => {
     switch (filter) {
       case 'watching':
-        return enriched.filter((e) => e.listStatus === 'active' && !e.isComplete);
+        return enriched.filter((e) => e.listStatus === 'active' && e.total > 0 && !e.isComplete);
       case 'completed':
         return enriched.filter((e) => e.listStatus === 'active' && e.isComplete);
+      case 'tba':
+        return enriched.filter((e) => e.listStatus === 'active' && (e.tbaCount > 0 || e.total === 0));
       case 'dropped':
         return enriched.filter((e) => e.listStatus === 'dropped');
       case 'watchlist':
@@ -174,6 +192,13 @@ export function MyShowsScreen({
             </button>
             <button
               type="button"
+              className={`chip ${filter === 'tba' ? 'active' : ''}`}
+              onClick={() => setFilter('tba')}
+            >
+              Sin fecha <span className="chip-count">{counts.tba}</span>
+            </button>
+            <button
+              type="button"
               className={`chip ${filter === 'dropped' ? 'active' : ''}`}
               onClick={() => setFilter('dropped')}
             >
@@ -223,7 +248,7 @@ export function MyShowsScreen({
         </div>
       ) : (
         <div className="cards-list">
-          {visible.map(({ show, total, watched, nextEpisode, nextUpcoming, isComplete, percent, isEnded, listStatus, isFavorite, latestAiredDate }) => (
+          {visible.map(({ show, total, watched, tbaCount, nextEpisode, nextUpcoming, isComplete, percent, isEnded, listStatus, isFavorite, latestAiredDate }) => (
             <div
               key={show.id}
               role="button"
@@ -271,6 +296,8 @@ export function MyShowsScreen({
                     >
                       <Check size={14} /> {formatEpisodeCode(nextEpisode)}
                     </button>
+                  ) : total === 0 && tbaCount > 0 ? (
+                    <span className="badge-status watchlist">Sin fecha</span>
                   ) : (
                     <span className="badge-following">
                       <Check size={13} /> Al día
@@ -283,6 +310,7 @@ export function MyShowsScreen({
                     {isEnded ? 'Finalizada' : 'En emisión'}
                   </span>
                   {latestAiredDate && <span>• Último: {formatShortDate(latestAiredDate)} {latestAiredDate.slice(0, 4)}</span>}
+                  {tbaCount > 0 && <span>• {tbaCount} sin fecha</span>}
                 </div>
 
                 {nextEpisode ? (

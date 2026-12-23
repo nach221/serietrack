@@ -3,7 +3,7 @@ import { fetchTmdbShowWithEpisodes } from './api/tmdb';
 import { fetchShowWithEpisodes } from './api/tvmaze';
 import { BottomNav } from './components/BottomNav';
 import { ImportListWizard } from './components/ImportListWizard';
-import { MyShowsScreen } from './components/MyShowsScreen';
+import { MyShowsScreen, type ShowsFilterMode } from './components/MyShowsScreen';
 import { ProgressScreen } from './components/ProgressScreen';
 import { SearchScreen } from './components/SearchScreen';
 import { SettingsScreen } from './components/SettingsScreen';
@@ -35,6 +35,7 @@ export function App() {
   const [setupDismissed, setSetupDismissed] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('shows');
+  const [showsFilter, setShowsFilter] = useState<ShowsFilterMode>('all');
   const [selectedShowId, setSelectedShowId] = useState<number | null>(null);
   const [showImportWizard, setShowImportWizard] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -433,6 +434,8 @@ export function App() {
       ) : (
         <MyShowsScreen
           shows={shows}
+          activeFilter={showsFilter}
+          onFilterChange={setShowsFilter}
           onOpenShow={(id) => setSelectedShowId(id)}
           onQuickWatchNext={handleQuickWatchNext}
           onToggleFavorite={handleToggleFavorite}

@@ -8,13 +8,21 @@ export function getLocalTodayKey(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function isEpisodeTba(ep: Episode): boolean {
+  return !ep.airdate;
+}
+
 export function isEpisodeAired(ep: Episode, todayKey: string = getLocalTodayKey()): boolean {
-  if (!ep.airdate) return true;
+  if (!ep.airdate) return false;
   return ep.airdate <= todayKey;
 }
 
 export function isEpisodeUnaired(ep: Episode, todayKey: string = getLocalTodayKey()): boolean {
   return Boolean(ep.airdate && ep.airdate > todayKey);
+}
+
+export function isEpisodeNotYetAired(ep: Episode, todayKey: string = getLocalTodayKey()): boolean {
+  return !isEpisodeAired(ep, todayKey);
 }
 
 export function formatEpisodeCode(ep: Episode): string {

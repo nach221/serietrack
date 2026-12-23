@@ -15,7 +15,8 @@ import {
   formatEpisodeCode,
   getLocalTodayKey,
   isEpisodeAired,
-  isEpisodeUnaired,
+  isEpisodeNotYetAired,
+  isEpisodeTba,
 } from '../utils/episodes';
 
 interface PendingPrompt {
@@ -303,7 +304,8 @@ export function ShowDetailScreen({
                 <div className="episodes-list">
                   {season.episodes.map((ep) => {
                     const isWatched = watchedSet.has(ep.id);
-                    const isUnaired = isEpisodeUnaired(ep, todayKey);
+                    const isTba = isEpisodeTba(ep);
+                    const isUnaired = isEpisodeNotYetAired(ep, todayKey);
                     return (
                       <div
                         key={ep.id}
@@ -314,13 +316,15 @@ export function ShowDetailScreen({
                           className={`ep-checkbox ${isWatched ? 'watched' : ''}`}
                           onClick={() => handleEpisodeClick(ep)}
                           disabled={isUnaired}
-                          title={isUnaired ? 'Aún no emitido' : undefined}
+                          title={isTba ? 'Fecha por anunciar' : isUnaired ? 'Aún no emitido' : undefined}
                           aria-label={
-                            isUnaired
-                              ? `Capítulo ${ep.number} aún no emitido`
-                              : isWatched
-                                ? `Desmarcar capítulo ${ep.number}`
-                                : `Marcar capítulo ${ep.number}`
+                            isTba
+                              ? `Capítulo ${ep.number} sin fecha`
+                              : isUnaired
+                                ? `Capítulo ${ep.number} aún no emitido`
+                                : isWatched
+                                  ? `Desmarcar capítulo ${ep.number}`
+                                  : `Marcar capítulo ${ep.number}`
                           }
                         >
                           {isUnaired ? <Calendar size={12} color="#64748b" /> : <Check size={15} strokeWidth={3} />}
@@ -353,13 +357,17 @@ export function ShowDetailScreen({
                             <span>{ep.name}</span>
                           </div>
                           <div className="ep-meta">
-                            {isUnaired ? (
+                            {isTba ? (
+                              <span style={{ color: '#94a3b8', fontWeight: 600 }}>
+                                Fecha por anunciar
+                              </span>
+                            ) : isUnaired ? (
                               <span style={{ color: '#38bdf8', fontWeight: 600 }}>
                                 Próximamente · {ep.airdate}
                               </span>
                             ) : (
                               <>
-                                {ep.airdate ?? 'Fecha desconocida'}
+                                {ep.airdate}
                                 {ep.runtime ? ` · ${ep.runtime} min` : ''}
                               </>
                             )}
