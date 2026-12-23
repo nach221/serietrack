@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchTmdbShowWithEpisodes } from './api/tmdb';
 import { fetchShowWithEpisodes } from './api/tvmaze';
 import { BottomNav } from './components/BottomNav';
 import { ImportListWizard } from './components/ImportListWizard';
 import { MyShowsScreen } from './components/MyShowsScreen';
 import { ProgressScreen } from './components/ProgressScreen';
 import { SearchScreen } from './components/SearchScreen';
+import { SettingsScreen } from './components/SettingsScreen';
+import { SetupScreen } from './components/SetupScreen';
 import { ShowDetailScreen } from './components/ShowDetailScreen';
 import { UpcomingScreen } from './components/UpcomingScreen';
 import {
@@ -13,15 +16,23 @@ import {
   exportBackup,
   getAllShows,
   getRecentSearches,
+  getSetupDismissed,
+  getTmdbApiKey,
   importBackup,
   saveRecentSearches,
+  saveSetupDismissed,
   saveShow,
+  saveTmdbApiKey,
 } from './db';
-import type { AppBackup, AppTab, ShowListStatus, TrackedShow } from './types';
+import type { AppBackup, AppTab, ShowListStatus, ShowSummary, TrackedShow } from './types';
 
 export function App() {
+  const [ready, setReady] = useState(false);
   const [shows, setShows] = useState<TrackedShow[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [tmdbKey, setTmdbKey] = useState('');
+  const [setupDismissed, setSetupDismissed] = useState(false);
+
   const [activeTab, setActiveTab] = useState<AppTab>('shows');
   const [selectedShowId, setSelectedShowId] = useState<number | null>(null);
   const [showImportWizard, setShowImportWizard] = useState(false);
@@ -31,16 +42,19 @@ export function App() {
     setToast(message);
     window.setTimeout(() => {
       setToast((current) => (current === message ? null : current));
-    }, 2400);
+    }, 2600);
   }, []);
 
   useEffect(() => {
-    Promise.all([getAllShows(), getRecentSearches()])
-      .then(([savedShows, savedRecent]) => {
+    Promise.all([getAllShows(), getRecentSearches(), getTmdbApiKey(), getSetupDismissed()])
+      .then(([savedShows, savedRecent, savedKey, dismissed]) => {
         setShows(savedShows);
         setRecentSearches(savedRecent);
+        setTmdbKey(savedKey);
+        setSetupDismissed(dismissed);
       })
-      .catch(() => showToast('Error leyendo la base de datos local'));
+      .catch(() => showToast('Error leyendo la base de datos local'))
+      .finally(() => setReady(true));
   }, [showToast]);
 
   const trackedIds = useMemo(() => new Set(shows.map((s) => s.id)), [shows]);
@@ -75,10 +89,39 @@ export function App() {
     });
   }, []);
 
+  const handleSaveTmdbKey = useCallback(
+    async (key: string) => {
+      const trimmed = key.trim();
+      await saveTmdbApiKey(trimmed);
+      setTmdbKey(trimmed);
+      if (trimmed) {
+        await saveSetupDismissed(true);
+        setSetupDismissed(true);
+        showToast('TMDB activado en español');
+      }
+    },
+    [showToast]
+  );
+
+  const handleSkipSetup = useCallback(async () => {
+    await saveSetupDismissed(true);
+    setSetupDismissed(true);
+  }, []);
+
+  const fetchFullShow = useCallback(
+    async (target: { id: number; source?: 'tvmaze' | 'tmdb'; tmdbId?: number }) => {
+      if (target.source === 'tmdb' && target.tmdbId && tmdbKey) {
+        return fetchTmdbShowWithEpisodes(target.tmdbId, tmdbKey);
+      }
+      return fetchShowWithEpisodes(target.id);
+    },
+    [tmdbKey]
+  );
+
   const handleAddShow = useCallback(
-    async (showId: number) => {
+    async (show: ShowSummary) => {
       try {
-        const fetched = await fetchShowWithEpisodes(showId);
+        const fetched = await fetchFullShow(show);
         await updateShowState(fetched);
         showToast(`"${fetched.name}" añadida`);
         setSelectedShowId(fetched.id);
@@ -86,7 +129,7 @@ export function App() {
         showToast('No se pudieron cargar los capítulos');
       }
     },
-    [updateShowState, showToast]
+    [fetchFullShow, updateShowState, showToast]
   );
 
   const handleToggleEpisode = useCallback(
@@ -171,10 +214,12 @@ export function App() {
       if (!current) return;
 
       try {
-        const fresh = await fetchShowWithEpisodes(showId);
+        const fresh = await fetchFullShow(current);
         await updateShowState({
           ...fresh,
           watchedIds: current.watchedIds,
+          isFavorite: current.isFavorite,
+          listStatus: current.listStatus,
           addedAt: current.addedAt,
           updatedAt: Date.now(),
         });
@@ -183,7 +228,7 @@ export function App() {
         showToast('No se pudo actualizar la serie');
       }
     },
-    [shows, updateShowState, showToast]
+    [shows, fetchFullShow, updateShowState, showToast]
   );
 
   const handleRefreshAllShows = useCallback(async () => {
@@ -193,10 +238,12 @@ export function App() {
 
     for (const current of shows) {
       try {
-        const fresh = await fetchShowWithEpisodes(current.id);
+        const fresh = await fetchFullShow(current);
         const merged: TrackedShow = {
           ...fresh,
           watchedIds: current.watchedIds,
+          isFavorite: current.isFavorite,
+          listStatus: current.listStatus,
           addedAt: current.addedAt,
           updatedAt: current.updatedAt,
         };
@@ -210,7 +257,7 @@ export function App() {
 
     setShows(nextShows.sort((a, b) => b.updatedAt - a.updatedAt));
     showToast(`Actualizadas ${updatedCount} de ${shows.length} series`);
-  }, [shows, showToast]);
+  }, [shows, fetchFullShow, showToast]);
 
   const handleDeleteShow = useCallback(
     (showId: number) => {
@@ -269,17 +316,20 @@ export function App() {
     });
   }, []);
 
-  const handleExport = useCallback(async () => {
-    const backup = await exportBackup();
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `serietrack-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Copia exportada');
-  }, [showToast]);
+  const handleExport = useCallback(
+    async (includeTmdbKey: boolean) => {
+      const backup = await exportBackup(includeTmdbKey);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `serietrack-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Copia exportada');
+    },
+    [showToast]
+  );
 
   const handleImport = useCallback(
     async (file: File) => {
@@ -287,9 +337,14 @@ export function App() {
         const text = await file.text();
         const data = JSON.parse(text) as AppBackup;
         const summary = await importBackup(data);
-        const [savedShows, savedRecent] = await Promise.all([getAllShows(), getRecentSearches()]);
+        const [savedShows, savedRecent, savedKey] = await Promise.all([
+          getAllShows(),
+          getRecentSearches(),
+          getTmdbApiKey(),
+        ]);
         setShows(savedShows);
         setRecentSearches(savedRecent);
+        if (savedKey) setTmdbKey(savedKey);
         showToast(
           `Importadas ${summary.total} (${summary.favorites} fav · ${summary.dropped} aban · ${summary.watchlist} interés)`
         );
@@ -304,9 +359,19 @@ export function App() {
     await clearAllData();
     setShows([]);
     setRecentSearches([]);
+    setTmdbKey('');
+    setSetupDismissed(false);
     setSelectedShowId(null);
     showToast('Datos locales borrados');
   }, [showToast]);
+
+  if (!ready) {
+    return null;
+  }
+
+  if (!tmdbKey && !setupDismissed && shows.length === 0) {
+    return <SetupScreen onSaveKey={handleSaveTmdbKey} onSkip={handleSkipSetup} />;
+  }
 
   return (
     <div className="app-shell">
@@ -331,20 +396,26 @@ export function App() {
         />
       ) : activeTab === 'search' ? (
         <SearchScreen
+          shows={shows}
           trackedIds={trackedIds}
           recentSearches={recentSearches}
+          tmdbKey={tmdbKey}
           onAddShow={handleAddShow}
           onOpenShow={(id) => setSelectedShowId(id)}
           onSaveRecent={handleSaveRecent}
+          onGoToSettings={() => setActiveTab('settings')}
         />
       ) : activeTab === 'progress' ? (
         <ProgressScreen
           shows={shows}
+          hasTmdbKey={tmdbKey.trim().length > 0}
           onExport={handleExport}
           onImport={handleImport}
           onOpenImportList={() => setShowImportWizard(true)}
           onClearAll={handleClearAll}
         />
+      ) : activeTab === 'settings' ? (
+        <SettingsScreen tmdbKey={tmdbKey} onSaveTmdbKey={handleSaveTmdbKey} />
       ) : (
         <MyShowsScreen
           shows={shows}

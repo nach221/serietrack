@@ -119,14 +119,64 @@ export async function saveRecentSearches(queries: string[]): Promise<void> {
   );
 }
 
-export async function exportBackup(): Promise<AppBackup> {
-  const [shows, recentSearches] = await Promise.all([getAllShows(), getRecentSearches()]);
-  return {
+export async function getMetaValue<T>(key: string): Promise<T | null> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_META, 'readonly');
+  const row = await reqToPromise(tx.objectStore(STORE_META).get(key));
+  return row && 'value' in row ? (row.value as T) : null;
+}
+
+export async function setMetaValue<T>(key: string, value: T): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_META, 'readwrite');
+  await reqToPromise(tx.objectStore(STORE_META).put({ key, value }));
+}
+
+export async function deleteMetaValue(key: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_META, 'readwrite');
+  await reqToPromise(tx.objectStore(STORE_META).delete(key));
+}
+
+export async function getTmdbApiKey(): Promise<string> {
+  const val = await getMetaValue<string>('tmdb_api_key');
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+export async function saveTmdbApiKey(key: string): Promise<void> {
+  const trimmed = key.trim();
+  if (!trimmed) {
+    await deleteMetaValue('tmdb_api_key');
+    return;
+  }
+  await setMetaValue('tmdb_api_key', trimmed);
+}
+
+export async function getSetupDismissed(): Promise<boolean> {
+  const val = await getMetaValue<boolean>('tmdb_setup_dismissed');
+  return Boolean(val);
+}
+
+export async function saveSetupDismissed(dismissed: boolean): Promise<void> {
+  await setMetaValue('tmdb_setup_dismissed', dismissed);
+}
+
+export async function exportBackup(includeTmdbKey = false): Promise<AppBackup> {
+  const [shows, recentSearches, tmdbApiKey] = await Promise.all([
+    getAllShows(),
+    getRecentSearches(),
+    includeTmdbKey ? getTmdbApiKey() : Promise.resolve(''),
+  ]);
+  const backup: AppBackup = {
     version: 1,
     exportedAt: new Date().toISOString(),
     shows: shows.map(normalizeShowForBackup),
     recentSearches,
   };
+  if (includeTmdbKey && tmdbApiKey) {
+    backup.settings = { tmdbApiKey };
+  }
+  return backup;
 }
 
 export interface ImportResult {
@@ -162,6 +212,16 @@ export async function importBackup(backup: AppBackup): Promise<ImportResult> {
       key: 'recent_searches',
       value: backup.recentSearches.slice(0, 8),
     });
+  }
+
+  if (backup.settings?.tmdbApiKey && typeof backup.settings.tmdbApiKey === 'string') {
+    const trimmed = backup.settings.tmdbApiKey.trim();
+    if (trimmed) {
+      tx.objectStore(STORE_META).put({
+        key: 'tmdb_api_key',
+        value: trimmed,
+      });
+    }
   }
 
   await new Promise<void>((resolve, reject) => {

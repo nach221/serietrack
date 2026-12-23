@@ -1,4 +1,4 @@
-import { BarChart3, Calendar, Search, Tv } from 'lucide-react';
+import { BarChart3, Calendar, Search, Settings, Tv } from 'lucide-react';
 import type { AppTab } from '../types';
 
 interface BottomNavProps {
@@ -22,8 +22,8 @@ export function BottomNav({
           className={`nav-item ${activeTab === 'shows' ? 'active' : ''}`}
           onClick={() => onChange('shows')}
         >
-          <Tv size={20} />
-          <span>Mis series{showsCount > 0 ? ` (${showsCount})` : ''}</span>
+          <Tv size={19} />
+          <span>Series{showsCount > 0 ? ` (${showsCount})` : ''}</span>
         </button>
 
         <button
@@ -32,7 +32,7 @@ export function BottomNav({
           onClick={() => onChange('upcoming')}
         >
           <div className="nav-icon-wrap">
-            <Calendar size={20} />
+            <Calendar size={19} />
             {upcomingSoonCount > 0 && (
               <span className="nav-badge">{upcomingSoonCount > 9 ? '9+' : upcomingSoonCount}</span>
             )}
@@ -45,7 +45,7 @@ export function BottomNav({
           className={`nav-item ${activeTab === 'search' ? 'active' : ''}`}
           onClick={() => onChange('search')}
         >
-          <Search size={20} />
+          <Search size={19} />
           <span>Buscar</span>
         </button>
 
@@ -54,8 +54,17 @@ export function BottomNav({
           className={`nav-item ${activeTab === 'progress' ? 'active' : ''}`}
           onClick={() => onChange('progress')}
         >
-          <BarChart3 size={20} />
+          <BarChart3 size={19} />
           <span>Progreso</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+          onClick={() => onChange('settings')}
+        >
+          <Settings size={19} />
+          <span>Ajustes</span>
         </button>
       </div>
     </nav>

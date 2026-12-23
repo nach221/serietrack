@@ -1,11 +1,12 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Download, FileText, Trash2, Upload } from 'lucide-react';
 import type { TrackedShow } from '../types';
 import { getLocalTodayKey, isEpisodeAired } from '../utils/episodes';
 
 interface ProgressScreenProps {
   shows: TrackedShow[];
-  onExport: () => Promise<void>;
+  hasTmdbKey: boolean;
+  onExport: (includeTmdbKey: boolean) => Promise<void>;
   onImport: (file: File) => Promise<void>;
   onOpenImportList: () => void;
   onClearAll: () => Promise<void>;
@@ -13,12 +14,14 @@ interface ProgressScreenProps {
 
 export function ProgressScreen({
   shows,
+  hasTmdbKey,
   onExport,
   onImport,
   onOpenImportList,
   onClearAll,
 }: ProgressScreenProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [includeTmdbKey, setIncludeTmdbKey] = useState(false);
 
   const stats = useMemo(() => {
     const todayKey = getLocalTodayKey();
@@ -80,8 +83,23 @@ export function ProgressScreen({
           Tus series, temporadas y capítulos vistos se guardan directamente en tu dispositivo (funciona en web y Android sin servidor ni cuenta). Exporta un JSON si quieres pasarlo de un móvil a otro.
         </p>
 
+        {hasTmdbKey && (
+          <label className="settings-checkbox">
+            <input
+              type="checkbox"
+              checked={includeTmdbKey}
+              onChange={(e) => setIncludeTmdbKey(e.target.checked)}
+            />
+            <span>Incluir mi clave de TMDB en la copia JSON (útil para restaurar en otro móvil)</span>
+          </label>
+        )}
+
         <div className="actions-row">
-          <button type="button" className="btn-primary" onClick={() => void onExport()}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void onExport(includeTmdbKey)}
+          >
             <Download size={16} /> Exportar copia
           </button>
 

@@ -9,6 +9,8 @@ export interface Episode {
   image: string | null;
 }
 
+export type ShowSource = 'tvmaze' | 'tmdb';
+
 export interface ShowSummary {
   id: number;
   name: string;
@@ -19,6 +21,8 @@ export interface ShowSummary {
   rating: number | null;
   summary: string | null;
   network: string | null;
+  source?: ShowSource;
+  tmdbId?: number;
 }
 
 export type ShowListStatus = 'active' | 'dropped' | 'watchlist';
@@ -42,11 +46,14 @@ export interface SeasonGroup {
   totalCount: number;
 }
 
-export type AppTab = 'shows' | 'upcoming' | 'search' | 'progress';
+export type AppTab = 'shows' | 'upcoming' | 'search' | 'progress' | 'settings';
 
 export interface AppBackup {
   version: 1;
   exportedAt: string;
   shows: TrackedShow[];
   recentSearches: string[];
+  settings?: {
+    tmdbApiKey?: string;
+  };
 }
