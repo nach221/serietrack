@@ -49,6 +49,7 @@ export function App() {
   const [showsFilter, setShowsFilter] = useState<ShowsFilterMode>('all');
   const [selectedShowId, setSelectedShowId] = useState<number | null>(null);
   const [showImportWizard, setShowImportWizard] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -80,6 +81,39 @@ export function App() {
       .catch(() => showToast('Error leyendo la base de datos local'))
       .finally(() => setReady(true));
   }, [showToast]);
+
+  // Android hardware/gesture back handler
+  useEffect(() => {
+    const win = window as Window & {
+      __serietrackHandleBack?: () => boolean;
+      SerieTrackNative?: { exitApp: () => void };
+    };
+
+    win.__serietrackHandleBack = () => {
+      if (showExitConfirm) {
+        setShowExitConfirm(false);
+        return true;
+      }
+      if (showImportWizard) {
+        setShowImportWizard(false);
+        return true;
+      }
+      if (selectedShowId !== null) {
+        setSelectedShowId(null);
+        return true;
+      }
+      if (activeTab !== 'shows') {
+        setActiveTab('shows');
+        return true;
+      }
+      setShowExitConfirm(true);
+      return true;
+    };
+
+    return () => {
+      delete win.__serietrackHandleBack;
+    };
+  }, [showExitConfirm, showImportWizard, selectedShowId, activeTab]);
 
   const trackedIds = useMemo(() => new Set(shows.map((s) => s.id)), [shows]);
   const selectedShow = useMemo(
@@ -527,6 +561,47 @@ export function App() {
           onSaveImportedShow={updateShowState}
           onClose={() => setShowImportWizard(false)}
         />
+      )}
+
+      {showExitConfirm && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exit-app-title"
+          onClick={() => setShowExitConfirm(false)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h2 id="exit-app-title" className="modal-title">
+              ¿Salir de SerieTrack?
+            </h2>
+            <p className="modal-desc">
+              Estás en la pantalla principal. ¿Quieres cerrar la aplicación?
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={() => {
+                  setShowExitConfirm(false);
+                  const native = (
+                    window as Window & { SerieTrackNative?: { exitApp: () => void } }
+                  ).SerieTrackNative;
+                  native?.exitApp();
+                }}
+              >
+                Sí, salir
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setShowExitConfirm(false)}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && <div className="toast">{toast}</div>}
