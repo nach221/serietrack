@@ -91,6 +91,21 @@ export async function saveShow(show: TrackedShow): Promise<void> {
   await reqToPromise(tx.objectStore(STORE_SHOWS).put(show));
 }
 
+export async function saveShowsBatch(shows: TrackedShow[]): Promise<void> {
+  if (shows.length === 0) return;
+  const db = await openDb();
+  const tx = db.transaction(STORE_SHOWS, 'readwrite');
+  const store = tx.objectStore(STORE_SHOWS);
+  for (const show of shows) {
+    store.put(show);
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Error guardando series'));
+    tx.onabort = () => reject(tx.error ?? new Error('Operación cancelada'));
+  });
+}
+
 export async function deleteShow(showId: number): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(STORE_SHOWS, 'readwrite');

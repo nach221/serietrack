@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchTmdbShowWithEpisodes } from './api/tmdb';
 import { fetchShowWithEpisodes } from './api/tvmaze';
 import type { GoogleAuthSession } from './cloud/googleDrive';
 import { BottomNav } from './components/BottomNav';
 import { ImportListWizard } from './components/ImportListWizard';
-import { MyShowsScreen, type ShowsFilterMode } from './components/MyShowsScreen';
+import { MyShowsScreen, type ShowsCategory } from './components/MyShowsScreen';
 import { ProgressScreen } from './components/ProgressScreen';
-import { SearchScreen } from './components/SearchScreen';
+import {
+  INITIAL_SEARCH_VIEW_STATE,
+  SearchScreen,
+  type SearchViewState,
+} from './components/SearchScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { SetupScreen } from './components/SetupScreen';
 import { ShowDetailScreen } from './components/ShowDetailScreen';
@@ -29,6 +33,7 @@ import {
   saveRecentSearches,
   saveSetupDismissed,
   saveShow,
+  saveShowsBatch,
   saveSyncPassphrase,
   saveTmdbApiKey,
 } from './db';
@@ -46,12 +51,42 @@ export function App() {
   const [googleSession, setGoogleSession] = useState<GoogleAuthSession | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('shows');
-  const [showsFilter, setShowsFilter] = useState<ShowsFilterMode>('all');
+  const [expandedCategory, setExpandedCategory] = useState<ShowsCategory | null>(null);
+  const [searchViewState, setSearchViewState] = useState<SearchViewState>(
+    INITIAL_SEARCH_VIEW_STATE
+  );
   const [selectedShowId, setSelectedShowId] = useState<number | null>(null);
   const [previewShow, setPreviewShow] = useState<TrackedShow | null>(null);
   const [showImportWizard, setShowImportWizard] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const savedScrollYRef = useRef<number>(0);
+
+  const openShowDetail = useCallback((showId: number) => {
+    savedScrollYRef.current = window.scrollY;
+    setSelectedShowId(showId);
+  }, []);
+
+  const closeShowDetail = useCallback(() => {
+    setSelectedShowId(null);
+    const y = savedScrollYRef.current;
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+    });
+  }, []);
+
+  const closePreviewShow = useCallback(() => {
+    setPreviewShow(null);
+    const y = savedScrollYRef.current;
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+    });
+  }, []);
+
+  const handleCategoryChange = useCallback((cat: ShowsCategory | null) => {
+    setExpandedCategory(cat);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -100,15 +135,20 @@ export function App() {
         return true;
       }
       if (previewShow !== null) {
-        setPreviewShow(null);
+        closePreviewShow();
         return true;
       }
       if (selectedShowId !== null) {
-        setSelectedShowId(null);
+        closeShowDetail();
+        return true;
+      }
+      if (activeTab === 'shows' && expandedCategory !== null) {
+        handleCategoryChange(null);
         return true;
       }
       if (activeTab !== 'shows') {
         setActiveTab('shows');
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         return true;
       }
       setShowExitConfirm(true);
@@ -118,7 +158,17 @@ export function App() {
     return () => {
       delete win.__serietrackHandleBack;
     };
-  }, [showExitConfirm, showImportWizard, previewShow, selectedShowId, activeTab]);
+  }, [
+    showExitConfirm,
+    showImportWizard,
+    previewShow,
+    selectedShowId,
+    expandedCategory,
+    activeTab,
+    closePreviewShow,
+    closeShowDetail,
+    handleCategoryChange,
+  ]);
 
   const trackedIds = useMemo(() => new Set(shows.map((s) => s.id)), [shows]);
   const selectedShow = useMemo(
@@ -242,9 +292,10 @@ export function App() {
   const handlePreviewShow = useCallback(
     async (show: ShowSummary) => {
       if (trackedIds.has(show.id)) {
-        setSelectedShowId(show.id);
+        openShowDetail(show.id);
         return;
       }
+      savedScrollYRef.current = window.scrollY;
       try {
         const fetched = await fetchFullShow(show);
         setPreviewShow(fetched);
@@ -252,7 +303,7 @@ export function App() {
         showToast('No se pudo cargar la ficha de la serie');
       }
     },
-    [trackedIds, fetchFullShow, showToast]
+    [trackedIds, openShowDetail, fetchFullShow, showToast]
   );
 
   const handleFollowFromPreview = useCallback(
@@ -374,26 +425,32 @@ export function App() {
     if (shows.length === 0) return;
     let updatedCount = 0;
     const nextShows: TrackedShow[] = [];
+    const batchSize = 4;
 
-    for (const current of shows) {
-      try {
-        const fresh = await fetchFullShow(current);
-        const merged: TrackedShow = {
-          ...fresh,
-          watchedIds: current.watchedIds,
-          isFavorite: current.isFavorite,
-          listStatus: current.listStatus,
-          addedAt: current.addedAt,
-          updatedAt: current.updatedAt,
-        };
-        await saveShow(merged);
-        nextShows.push(merged);
-        updatedCount += 1;
-      } catch {
-        nextShows.push(current);
-      }
+    for (let i = 0; i < shows.length; i += batchSize) {
+      const slice = shows.slice(i, i + batchSize);
+      const batchResults = await Promise.all(
+        slice.map(async (current) => {
+          try {
+            const fresh = await fetchFullShow(current);
+            updatedCount += 1;
+            return {
+              ...fresh,
+              watchedIds: current.watchedIds,
+              isFavorite: current.isFavorite,
+              listStatus: current.listStatus,
+              addedAt: current.addedAt,
+              updatedAt: current.updatedAt,
+            } as TrackedShow;
+          } catch {
+            return current;
+          }
+        })
+      );
+      nextShows.push(...batchResults);
     }
 
+    await saveShowsBatch(nextShows);
     setShows(nextShows.sort((a, b) => b.updatedAt - a.updatedAt));
     showToast(`Actualizadas ${updatedCount} de ${shows.length} series`);
   }, [shows, fetchFullShow, showToast]);
@@ -533,7 +590,7 @@ export function App() {
           show={previewShow}
           isPreview
           onFollowFromPreview={handleFollowFromPreview}
-          onBack={() => setPreviewShow(null)}
+          onBack={closePreviewShow}
           onToggleEpisode={handleToggleEpisode}
           onToggleSeason={handleToggleSeason}
           onMarkUpToEpisode={handleMarkUpToEpisode}
@@ -545,7 +602,7 @@ export function App() {
       ) : selectedShow ? (
         <ShowDetailScreen
           show={selectedShow}
-          onBack={() => setSelectedShowId(null)}
+          onBack={closeShowDetail}
           onToggleEpisode={handleToggleEpisode}
           onToggleSeason={handleToggleSeason}
           onMarkUpToEpisode={handleMarkUpToEpisode}
@@ -557,9 +614,12 @@ export function App() {
       ) : activeTab === 'upcoming' ? (
         <UpcomingScreen
           shows={shows}
-          onOpenShow={(id) => setSelectedShowId(id)}
+          onOpenShow={openShowDetail}
           onRefreshAll={handleRefreshAllShows}
-          onGoToSearch={() => setActiveTab('search')}
+          onGoToSearch={() => {
+            setActiveTab('search');
+            window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+          }}
         />
       ) : activeTab === 'search' ? (
         <SearchScreen
@@ -567,11 +627,16 @@ export function App() {
           trackedIds={trackedIds}
           recentSearches={recentSearches}
           tmdbKey={tmdbKey}
+          viewState={searchViewState}
+          onViewStateChange={setSearchViewState}
           onAddShow={handleAddShow}
           onPreviewShow={handlePreviewShow}
-          onOpenShow={(id) => setSelectedShowId(id)}
+          onOpenShow={openShowDetail}
           onSaveRecent={handleSaveRecent}
-          onGoToSettings={() => setActiveTab('settings')}
+          onGoToSettings={() => {
+            setActiveTab('settings');
+            window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+          }}
         />
       ) : activeTab === 'progress' ? (
         <ProgressScreen shows={shows} />
@@ -599,12 +664,15 @@ export function App() {
       ) : (
         <MyShowsScreen
           shows={shows}
-          activeFilter={showsFilter}
-          onFilterChange={setShowsFilter}
-          onOpenShow={(id) => setSelectedShowId(id)}
+          expandedCategory={expandedCategory}
+          onCategoryChange={handleCategoryChange}
+          onOpenShow={openShowDetail}
           onQuickWatchNext={handleQuickWatchNext}
           onToggleFavorite={handleToggleFavorite}
-          onGoToSearch={() => setActiveTab('search')}
+          onGoToSearch={() => {
+            setActiveTab('search');
+            window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+          }}
         />
       )}
 
@@ -664,7 +732,11 @@ export function App() {
         onChange={(tab) => {
           setSelectedShowId(null);
           setPreviewShow(null);
+          if (tab === 'shows' && activeTab === 'shows') {
+            setExpandedCategory(null);
+          }
           setActiveTab(tab);
+          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         }}
         showsCount={shows.length}
         upcomingSoonCount={upcomingSoonCount}

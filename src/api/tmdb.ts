@@ -2,9 +2,46 @@ import type { Episode, ShowSummary, TrackedShow } from '../types';
 import { fetchTvMazeExternalIds } from './tvmaze';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
-const IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
+const IMG_POSTER = 'https://image.tmdb.org/t/p/w342';
 const IMG_STILL = 'https://image.tmdb.org/t/p/w300';
 const TMDB_ID_OFFSET = 1_000_000_000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const memCache = new Map<string, CacheEntry<unknown>>();
+
+function getCached<T>(key: string): T | null {
+  const hit = memCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    memCache.delete(key);
+    return null;
+  }
+  return hit.value as T;
+}
+
+function setCached<T>(key: string, value: T): T {
+  memCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  return value;
+}
+
+async function runInBatches<T, R>(
+  items: T[],
+  batchSize: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const slice = items.slice(i, i + batchSize);
+    const batchResults = await Promise.all(slice.map(worker));
+    results.push(...batchResults);
+  }
+  return results;
+}
 
 interface TmdbShowItem {
   id: number;
@@ -104,18 +141,25 @@ export async function searchTmdbShows(
 ): Promise<ShowSummary[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
+  const cacheKey = `search:${trimmed.toLowerCase()}`;
+  const cached = getCached<ShowSummary[]>(cacheKey);
+  if (cached) return cached;
+
   const data = await tmdbFetch<{ results: TmdbShowItem[] }>(
     '/search/tv',
     key,
     { query: trimmed, include_adult: 'false' },
     signal
   );
-  return (data.results ?? []).map(mapTmdbShow);
+  return setCached(cacheKey, (data.results ?? []).map(mapTmdbShow));
 }
 
 export async function fetchTmdbTrending(key: string): Promise<ShowSummary[]> {
+  const cached = getCached<ShowSummary[]>('trending:week');
+  if (cached) return cached;
+
   const data = await tmdbFetch<{ results: TmdbShowItem[] }>('/trending/tv/week', key);
-  return (data.results ?? []).slice(0, 16).map(mapTmdbShow);
+  return setCached('trending:week', (data.results ?? []).slice(0, 16).map(mapTmdbShow));
 }
 
 export async function fetchTmdbShowWithEpisodes(
@@ -139,11 +183,9 @@ export async function fetchTmdbShowWithEpisodes(
     }
   }
 
-  const seasonResponses = await Promise.all(
-    seasonNumbers.map((sNum) =>
-      tmdbFetch<{ episodes?: TmdbEpisodeItem[] }>(`/tv/${tmdbId}/season/${sNum}`, key).catch(
-        () => ({ episodes: [] })
-      )
+  const seasonResponses = await runInBatches(seasonNumbers, 4, (sNum) =>
+    tmdbFetch<{ episodes?: TmdbEpisodeItem[] }>(`/tv/${tmdbId}/season/${sNum}`, key).catch(
+      () => ({ episodes: [] })
     )
   );
 
@@ -192,21 +234,24 @@ export async function fetchTmdbRecommendationsForLibrary(
     })
     .slice(0, 3);
 
-  const seedTmdbIds: number[] = [];
-  for (const seed of seeds) {
-    if (seed.tmdbId) {
-      seedTmdbIds.push(seed.tmdbId);
-    } else {
+  const seedIdsResolved = await Promise.all(
+    seeds.map(async (seed) => {
+      if (seed.tmdbId) return seed.tmdbId;
       try {
         const matches = await searchTmdbShows(seed.name, key);
-        if (matches[0]?.tmdbId) seedTmdbIds.push(matches[0].tmdbId);
+        return matches[0]?.tmdbId ?? null;
       } catch {
-        // ignore lookup failures
+        return null;
       }
-    }
-  }
+    })
+  );
+  const seedTmdbIds = seedIdsResolved.filter((id): id is number => typeof id === 'number');
 
   if (seedTmdbIds.length === 0) return [];
+
+  const recCacheKey = `recs:${seedTmdbIds.join(',')}:${trackedShows.length}`;
+  const cachedRecs = getCached<ShowSummary[]>(recCacheKey);
+  if (cachedRecs) return cachedRecs;
 
   const existingTmdbIds = new Set(trackedShows.map((s) => s.tmdbId).filter(Boolean));
   const existingNames = new Set(trackedShows.map((s) => s.name.trim().toLowerCase()));
@@ -232,7 +277,7 @@ export async function fetchTmdbRecommendationsForLibrary(
     }
   }
 
-  return combined.slice(0, 14);
+  return setCached(recCacheKey, combined.slice(0, 14));
 }
 
 async function findTmdbByExternalId(

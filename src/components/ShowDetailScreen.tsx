@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -93,6 +93,40 @@ export function ShowDetailScreen({
   const totalEpisodes = airedEpisodes.length;
   const totalWatched = airedEpisodes.filter((ep) => watchedSet.has(ep.id)).length;
   const percent = totalEpisodes > 0 ? Math.round((totalWatched / totalEpisodes) * 100) : 0;
+
+  const nextPendingEpisode = useMemo(
+    () => airedEpisodes.find((ep) => !watchedSet.has(ep.id)) ?? null,
+    [airedEpisodes, watchedSet]
+  );
+
+  const nextEpisodeRowRef = useRef<HTMLDivElement | null>(null);
+  const hasAutoScrolledForShowRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    // Only run initial scroll logic once per opened show
+    if (hasAutoScrolledForShowRef.current === show.id) return;
+    hasAutoScrolledForShowRef.current = show.id;
+
+    // Reset open season when switching shows
+    setOpenSeasons(new Set([firstUnwatchedSeason]));
+
+    const shouldJumpToPending = !isPreview && totalWatched > 0 && nextPendingEpisode !== null;
+
+    if (!shouldJumpToPending) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      return;
+    }
+
+    // Wait a frame so the accordion season is rendered before scrolling to the next pending episode
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    const frameId = window.requestAnimationFrame(() => {
+      nextEpisodeRowRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [show.id, isPreview, totalWatched, nextPendingEpisode, firstUnwatchedSeason]);
 
   function toggleAccordion(seasonNum: number) {
     setOpenSeasons((prev) => {
@@ -334,10 +368,13 @@ export function ShowDetailScreen({
                     const isWatched = watchedSet.has(ep.id);
                     const isTba = isEpisodeTba(ep);
                     const isUnaired = isEpisodeNotYetAired(ep, todayKey);
+                    const isNextPending =
+                      !isPreview && totalWatched > 0 && nextPendingEpisode?.id === ep.id;
                     return (
                       <div
                         key={ep.id}
-                        className={`episode-row ${isWatched ? 'watched' : ''} ${isUnaired ? 'unaired' : ''}`}
+                        ref={isNextPending ? nextEpisodeRowRef : undefined}
+                        className={`episode-row ${isWatched ? 'watched' : ''} ${isUnaired ? 'unaired' : ''} ${isNextPending ? 'next-pending' : ''}`}
                       >
                         <button
                           type="button"

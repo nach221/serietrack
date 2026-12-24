@@ -17,11 +17,33 @@ import {
 import { searchShows } from '../api/tvmaze';
 import type { ShowSummary, TrackedShow } from '../types';
 
+export type DiscoverMode = 'trending' | 'recommended';
+
+export interface SearchViewState {
+  query: string;
+  lastSearchedQuery: string;
+  results: ShowSummary[];
+  discoverMode: DiscoverMode | null;
+  trending: ShowSummary[];
+  recommended: ShowSummary[];
+}
+
+export const INITIAL_SEARCH_VIEW_STATE: SearchViewState = {
+  query: '',
+  lastSearchedQuery: '',
+  results: [],
+  discoverMode: null,
+  trending: [],
+  recommended: [],
+};
+
 interface SearchScreenProps {
   shows: TrackedShow[];
   trackedIds: Set<number>;
   recentSearches: string[];
   tmdbKey: string;
+  viewState: SearchViewState;
+  onViewStateChange: (updater: (prev: SearchViewState) => SearchViewState) => void;
   onAddShow: (show: ShowSummary) => Promise<void>;
   onPreviewShow: (show: ShowSummary) => Promise<void>;
   onOpenShow: (showId: number) => void;
@@ -30,28 +52,24 @@ interface SearchScreenProps {
 }
 
 const DEBOUNCE_MS = 380;
-type DiscoverMode = 'trending' | 'recommended';
 
 export function SearchScreen({
   shows,
   trackedIds,
   recentSearches,
   tmdbKey,
+  viewState,
+  onViewStateChange,
   onAddShow,
   onPreviewShow,
   onOpenShow,
   onSaveRecent,
   onGoToSettings,
 }: SearchScreenProps) {
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<ShowSummary[]>([]);
+  const { query, lastSearchedQuery, results, discoverMode, trending, recommended } = viewState;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<number | null>(null);
-
-  const [discoverMode, setDiscoverMode] = useState<DiscoverMode | null>(null);
-  const [trending, setTrending] = useState<ShowSummary[]>([]);
-  const [recommended, setRecommended] = useState<ShowSummary[]>([]);
   const [discoverLoading, setDiscoverLoading] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -60,9 +78,20 @@ export function SearchScreen({
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
-      setResults([]);
+      if (results.length > 0 || lastSearchedQuery !== '') {
+        onViewStateChange((prev) => ({
+          ...prev,
+          lastSearchedQuery: '',
+          results: [],
+        }));
+      }
       setError(null);
       setLoading(false);
+      return;
+    }
+
+    // Already have results for this exact query (e.g. returning from a show detail/preview)
+    if (trimmed === lastSearchedQuery && results.length > 0) {
       return;
     }
 
@@ -74,7 +103,11 @@ export function SearchScreen({
         const items = useTmdb
           ? await searchTmdbShows(trimmed, tmdbKey, controller.signal)
           : await searchShows(trimmed, controller.signal);
-        setResults(items);
+        onViewStateChange((prev) => ({
+          ...prev,
+          lastSearchedQuery: trimmed,
+          results: items,
+        }));
         if (items.length > 0 && trimmed.length >= 2) {
           onSaveRecent(trimmed);
         }
@@ -91,7 +124,7 @@ export function SearchScreen({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, tmdbKey, useTmdb]);
+  }, [query, lastSearchedQuery, results.length, tmdbKey, useTmdb, onViewStateChange, onSaveRecent]);
 
   useEffect(() => {
     if (!useTmdb || !discoverMode) {
@@ -111,13 +144,15 @@ export function SearchScreen({
     request
       .then((list) => {
         if (cancelled) return;
-        if (discoverMode === 'trending') setTrending(list);
-        else setRecommended(list);
+        onViewStateChange((prev) =>
+          discoverMode === 'trending' ? { ...prev, trending: list } : { ...prev, recommended: list }
+        );
       })
       .catch(() => {
         if (cancelled) return;
-        if (discoverMode === 'trending') setTrending([]);
-        else setRecommended([]);
+        onViewStateChange((prev) =>
+          discoverMode === 'trending' ? { ...prev, trending: [] } : { ...prev, recommended: [] }
+        );
       })
       .finally(() => {
         if (!cancelled) setDiscoverLoading(false);
@@ -126,7 +161,7 @@ export function SearchScreen({
     return () => {
       cancelled = true;
     };
-  }, [useTmdb, tmdbKey, discoverMode, shows.length, trending.length, recommended.length]);
+  }, [useTmdb, tmdbKey, discoverMode, shows, trending.length, recommended.length, onViewStateChange]);
 
   async function handleFollow(e: React.MouseEvent, show: ShowSummary) {
     e.stopPropagation();
@@ -228,8 +263,11 @@ export function SearchScreen({
             ref={inputRef}
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Breaking Bad, Severance, Dark..."
+            onChange={(e) => {
+              const val = e.target.value;
+              onViewStateChange((prev) => ({ ...prev, query: val }));
+            }}
+            placeholder="¿Qué estas buscando?"
             aria-label="Buscar series"
           />
           {loading && <Loader2 size={17} color="#38bdf8" className="spin" />}
@@ -238,7 +276,12 @@ export function SearchScreen({
               type="button"
               className="icon-btn"
               onClick={() => {
-                setQuery('');
+                onViewStateChange((prev) => ({
+                  ...prev,
+                  query: '',
+                  lastSearchedQuery: '',
+                  results: [],
+                }));
                 inputRef.current?.focus();
               }}
               aria-label="Limpiar búsqueda"
@@ -258,7 +301,7 @@ export function SearchScreen({
                 key={item}
                 type="button"
                 className="chip"
-                onClick={() => setQuery(item)}
+                onClick={() => onViewStateChange((prev) => ({ ...prev, query: item }))}
               >
                 {item}
               </button>
@@ -274,7 +317,10 @@ export function SearchScreen({
               type="button"
               className={`chip ${discoverMode === 'trending' ? 'active' : ''}`}
               onClick={() =>
-                setDiscoverMode((prev) => (prev === 'trending' ? null : 'trending'))
+                onViewStateChange((prev) => ({
+                  ...prev,
+                  discoverMode: prev.discoverMode === 'trending' ? null : 'trending',
+                }))
               }
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
@@ -284,7 +330,10 @@ export function SearchScreen({
               type="button"
               className={`chip ${discoverMode === 'recommended' ? 'active' : ''}`}
               onClick={() =>
-                setDiscoverMode((prev) => (prev === 'recommended' ? null : 'recommended'))
+                onViewStateChange((prev) => ({
+                  ...prev,
+                  discoverMode: prev.discoverMode === 'recommended' ? null : 'recommended',
+                }))
               }
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
@@ -357,7 +406,7 @@ export function SearchScreen({
         </div>
       )}
 
-      {!loading && query.trim() && !error && results.length === 0 && (
+      {!loading && query.trim() && !error && results.length === 0 && lastSearchedQuery === query.trim() && (
         <div className="empty-state">
           <div className="empty-title">Sin resultados para “{query.trim()}”</div>
           <p className="empty-desc">Prueba con el título original en inglés o un nombre más corto.</p>
