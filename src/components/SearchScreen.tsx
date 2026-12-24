@@ -23,6 +23,7 @@ interface SearchScreenProps {
   recentSearches: string[];
   tmdbKey: string;
   onAddShow: (show: ShowSummary) => Promise<void>;
+  onPreviewShow: (show: ShowSummary) => Promise<void>;
   onOpenShow: (showId: number) => void;
   onSaveRecent: (query: string) => void;
   onGoToSettings: () => void;
@@ -37,6 +38,7 @@ export function SearchScreen({
   recentSearches,
   tmdbKey,
   onAddShow,
+  onPreviewShow,
   onOpenShow,
   onSaveRecent,
   onGoToSettings,
@@ -151,15 +153,11 @@ export function SearchScreen({
         role="button"
         tabIndex={0}
         className="show-card"
-        onClick={() =>
-          isFollowing
-            ? onOpenShow(show.id)
-            : void handleFollow({ stopPropagation: () => {} } as React.MouseEvent, show)
-        }
+        onClick={() => (isFollowing ? onOpenShow(show.id) : void onPreviewShow(show))}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             if (isFollowing) onOpenShow(show.id);
-            else void handleFollow({ stopPropagation: () => {} } as React.MouseEvent, show);
+            else void onPreviewShow(show);
           }
         }}
       >

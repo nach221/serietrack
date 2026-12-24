@@ -6,6 +6,7 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronRight,
+  Plus,
   RefreshCw,
   Star,
   Trash2,
@@ -27,6 +28,8 @@ interface PendingPrompt {
 
 interface ShowDetailScreenProps {
   show: TrackedShow;
+  isPreview?: boolean;
+  onFollowFromPreview?: (status: ShowListStatus) => Promise<void>;
   onBack: () => void;
   onToggleEpisode: (showId: number, episodeId: number) => void;
   onToggleSeason: (showId: number, episodeIds: number[], markWatched: boolean) => void;
@@ -39,6 +42,8 @@ interface ShowDetailScreenProps {
 
 export function ShowDetailScreen({
   show,
+  isPreview = false,
+  onFollowFromPreview,
   onBack,
   onToggleEpisode,
   onToggleSeason,
@@ -108,6 +113,7 @@ export function ShowDetailScreen({
   }
 
   function handleEpisodeClick(ep: Episode) {
+    if (isPreview) return;
     if (watchedSet.has(ep.id)) {
       onToggleEpisode(show.id, ep.id);
       return;
@@ -146,41 +152,43 @@ export function ShowDetailScreen({
           <ArrowLeft size={16} /> Volver
         </button>
 
-        <div className="actions-row" style={{ gap: 8 }}>
-          <button
-            type="button"
-            className={`icon-btn ${show.isFavorite ? 'fav-icon-active' : ''}`}
-            onClick={() => onToggleFavorite(show.id)}
-            title={show.isFavorite ? 'Quitar de favoritas' : 'Marcar como favorita'}
-            aria-label={show.isFavorite ? 'Quitar de favoritas' : 'Marcar como favorita'}
-          >
-            <Star size={19} fill={show.isFavorite ? '#38bdf8' : 'none'} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            title="Actualizar capítulos"
-            aria-label="Actualizar capítulos"
-          >
-            <RefreshCw size={18} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ color: '#f87171' }}
-            onClick={() => {
-              if (window.confirm(`¿Dejar de seguir "${show.name}" y borrar tu progreso?`)) {
-                onDeleteShow(show.id);
-              }
-            }}
-            title="Eliminar serie"
-            aria-label="Eliminar serie"
-          >
-            <Trash2 size={18} />
-          </button>
-        </div>
+        {!isPreview && (
+          <div className="actions-row" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className={`icon-btn ${show.isFavorite ? 'fav-icon-active' : ''}`}
+              onClick={() => onToggleFavorite(show.id)}
+              title={show.isFavorite ? 'Quitar de favoritas' : 'Marcar como favorita'}
+              aria-label={show.isFavorite ? 'Quitar de favoritas' : 'Marcar como favorita'}
+            >
+              <Star size={19} fill={show.isFavorite ? '#38bdf8' : 'none'} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+              title="Actualizar capítulos"
+              aria-label="Actualizar capítulos"
+            >
+              <RefreshCw size={18} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ color: '#f87171' }}
+              onClick={() => {
+                if (window.confirm(`¿Dejar de seguir "${show.name}" y borrar tu progreso?`)) {
+                  onDeleteShow(show.id);
+                }
+              }}
+              title="Eliminar serie"
+              aria-label="Eliminar serie"
+            >
+              <Trash2 size={18} />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="detail-hero">
@@ -230,29 +238,49 @@ export function ShowDetailScreen({
 
           {show.summary && <p className="detail-summary">{show.summary}</p>}
 
-          <div className="status-selector" role="group" aria-label="Categoría de la serie">
-            <button
-              type="button"
-              className={`status-pill ${listStatus === 'active' ? 'active' : ''}`}
-              onClick={() => onSetListStatus(show.id, 'active')}
-            >
-              Siguiendo
-            </button>
-            <button
-              type="button"
-              className={`status-pill ${listStatus === 'watchlist' ? 'active' : ''}`}
-              onClick={() => onSetListStatus(show.id, 'watchlist')}
-            >
-              Interés
-            </button>
-            <button
-              type="button"
-              className={`status-pill dropped ${listStatus === 'dropped' ? 'active' : ''}`}
-              onClick={() => onSetListStatus(show.id, 'dropped')}
-            >
-              Abandonada
-            </button>
-          </div>
+          {isPreview ? (
+            <div className="actions-row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => void onFollowFromPreview?.('active')}
+              >
+                <Plus size={16} /> Seguir serie
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void onFollowFromPreview?.('watchlist')}
+              >
+                A Interés
+              </button>
+            </div>
+          ) : (
+            <div className="status-selector" role="group" aria-label="Categoría de la serie">
+              <button
+                type="button"
+                className={`status-pill ${listStatus === 'active' ? 'active' : ''}`}
+                onClick={() => onSetListStatus(show.id, 'active')}
+              >
+                Siguiendo
+              </button>
+              <button
+                type="button"
+                className={`status-pill ${listStatus === 'watchlist' ? 'active' : ''}`}
+                onClick={() => onSetListStatus(show.id, 'watchlist')}
+              >
+                Interés
+              </button>
+              <button
+                type="button"
+                className={`status-pill dropped ${listStatus === 'dropped' ? 'active' : ''}`}
+                onClick={() => onSetListStatus(show.id, 'dropped')}
+              >
+                Abandonada
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -280,7 +308,7 @@ export function ShowDetailScreen({
                 </div>
 
                 <div className="season-actions">
-                  {airedInSeason.length > 0 && (
+                  {!isPreview && airedInSeason.length > 0 && (
                     <button
                       type="button"
                       className={`season-check-btn ${allWatched ? 'complete' : ''}`}
@@ -315,7 +343,7 @@ export function ShowDetailScreen({
                           type="button"
                           className={`ep-checkbox ${isWatched ? 'watched' : ''}`}
                           onClick={() => handleEpisodeClick(ep)}
-                          disabled={isUnaired}
+                          disabled={isUnaired || isPreview}
                           title={isTba ? 'Fecha por anunciar' : isUnaired ? 'Aún no emitido' : undefined}
                           aria-label={
                             isTba

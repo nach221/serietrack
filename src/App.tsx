@@ -48,6 +48,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('shows');
   const [showsFilter, setShowsFilter] = useState<ShowsFilterMode>('all');
   const [selectedShowId, setSelectedShowId] = useState<number | null>(null);
+  const [previewShow, setPreviewShow] = useState<TrackedShow | null>(null);
   const [showImportWizard, setShowImportWizard] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -98,6 +99,10 @@ export function App() {
         setShowImportWizard(false);
         return true;
       }
+      if (previewShow !== null) {
+        setPreviewShow(null);
+        return true;
+      }
       if (selectedShowId !== null) {
         setSelectedShowId(null);
         return true;
@@ -113,7 +118,7 @@ export function App() {
     return () => {
       delete win.__serietrackHandleBack;
     };
-  }, [showExitConfirm, showImportWizard, selectedShowId, activeTab]);
+  }, [showExitConfirm, showImportWizard, previewShow, selectedShowId, activeTab]);
 
   const trackedIds = useMemo(() => new Set(shows.map((s) => s.id)), [shows]);
   const selectedShow = useMemo(
@@ -224,6 +229,7 @@ export function App() {
       try {
         const fetched = await fetchFullShow(show);
         await updateShowState(fetched);
+        setPreviewShow(null);
         showToast(`"${fetched.name}" añadida`);
         setSelectedShowId(fetched.id);
       } catch {
@@ -231,6 +237,38 @@ export function App() {
       }
     },
     [fetchFullShow, updateShowState, showToast]
+  );
+
+  const handlePreviewShow = useCallback(
+    async (show: ShowSummary) => {
+      if (trackedIds.has(show.id)) {
+        setSelectedShowId(show.id);
+        return;
+      }
+      try {
+        const fetched = await fetchFullShow(show);
+        setPreviewShow(fetched);
+      } catch {
+        showToast('No se pudo cargar la ficha de la serie');
+      }
+    },
+    [trackedIds, fetchFullShow, showToast]
+  );
+
+  const handleFollowFromPreview = useCallback(
+    async (status: ShowListStatus) => {
+      if (!previewShow) return;
+      const toSave: TrackedShow = {
+        ...previewShow,
+        listStatus: status,
+        updatedAt: Date.now(),
+      };
+      await updateShowState(toSave);
+      setPreviewShow(null);
+      setSelectedShowId(toSave.id);
+      showToast(status === 'watchlist' ? `"${toSave.name}" añadida a Interés` : `"${toSave.name}" añadida`);
+    },
+    [previewShow, updateShowState, showToast]
   );
 
   const handleToggleEpisode = useCallback(
@@ -490,7 +528,21 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {selectedShow ? (
+      {previewShow ? (
+        <ShowDetailScreen
+          show={previewShow}
+          isPreview
+          onFollowFromPreview={handleFollowFromPreview}
+          onBack={() => setPreviewShow(null)}
+          onToggleEpisode={handleToggleEpisode}
+          onToggleSeason={handleToggleSeason}
+          onMarkUpToEpisode={handleMarkUpToEpisode}
+          onRefreshShow={handleRefreshShow}
+          onDeleteShow={handleDeleteShow}
+          onToggleFavorite={handleToggleFavorite}
+          onSetListStatus={handleSetListStatus}
+        />
+      ) : selectedShow ? (
         <ShowDetailScreen
           show={selectedShow}
           onBack={() => setSelectedShowId(null)}
@@ -516,6 +568,7 @@ export function App() {
           recentSearches={recentSearches}
           tmdbKey={tmdbKey}
           onAddShow={handleAddShow}
+          onPreviewShow={handlePreviewShow}
           onOpenShow={(id) => setSelectedShowId(id)}
           onSaveRecent={handleSaveRecent}
           onGoToSettings={() => setActiveTab('settings')}
@@ -610,6 +663,7 @@ export function App() {
         activeTab={activeTab}
         onChange={(tab) => {
           setSelectedShowId(null);
+          setPreviewShow(null);
           setActiveTab(tab);
         }}
         showsCount={shows.length}

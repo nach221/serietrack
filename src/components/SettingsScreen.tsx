@@ -146,20 +146,27 @@ export function SettingsScreen({
       const session = await signInWithGoogle(trimmedClient);
       onGoogleSessionChange(session);
 
-      // Auto-check Drive appDataFolder on sign-in (clean Pixel restore flow)
-      const restored = await pullEncryptedSyncFromDrive(session, passInput);
-      if (restored.foundConfigFile || restored.foundBackupFile) {
-        const summary = await onApplyCloudRestore(restored.tmdbKey, restored.backup);
-        if (restored.tmdbKey) setInputKey(restored.tmdbKey);
-        await onMarkSyncedNow();
-        setCloudMsg({
-          kind: 'ok',
-          text: `Conectado como ${session.user.email}. Restauradas ${summary.total} series (${summary.favorites} fav · ${summary.dropped} aban · ${summary.watchlist} interés)${restored.tmdbKey ? ' y clave TMDB descifrada.' : '.'}`,
-        });
+      // Only auto-restore on a clean install (no local shows) so we never overwrite local progress
+      if (shows.length === 0) {
+        const restored = await pullEncryptedSyncFromDrive(session, passInput);
+        if (restored.foundConfigFile || restored.foundBackupFile) {
+          const summary = await onApplyCloudRestore(restored.tmdbKey, restored.backup);
+          if (restored.tmdbKey) setInputKey(restored.tmdbKey);
+          await onMarkSyncedNow();
+          setCloudMsg({
+            kind: 'ok',
+            text: `Conectado como ${session.user.email}. Restauradas ${summary.total} series (${summary.favorites} fav · ${summary.dropped} aban · ${summary.watchlist} interés)${restored.tmdbKey ? ' y clave TMDB descifrada.' : '.'}`,
+          });
+        } else {
+          setCloudMsg({
+            kind: 'ok',
+            text: `Conectado como ${session.user.email}. No hay copia previa en Drive: pulsa "Subir copia" para crearla.`,
+          });
+        }
       } else {
         setCloudMsg({
           kind: 'ok',
-          text: `Conectado como ${session.user.email}. No hay copia previa en Drive: pulsa "Subir copia" para crearla.`,
+          text: `Conectado como ${session.user.email}. Tus datos locales no se han sobrescrito (usa "Subir copia" o "Restaurar" cuando quieras).`,
         });
       }
     } catch (err) {
